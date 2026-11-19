@@ -1,0 +1,44 @@
+# Python and tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.uv/
+build/
+dist/
+
+# Model weights, caches and downloads (fetched and checksum-verified by the scripts, never committed)
+*.gguf
+*.safetensors
+hf-*/
+.cache/
+models/
+
+# Datasets are fetched at pinned revisions by the scripts (several licenses forbid redistribution)
+data/raw/
+data/items*.jsonl
+data/cost*.jsonl
+data/sample*.jsonl
+
+# Runs in progress, logs and credentials
+runs/
+*.log
+*.pid
+.env
+.env.*
+*.key
+openrouter*.txt
+
+# GPU sampling is large and regenerable per run; the run of record keeps per-item outputs only
+gpu.csv
+
+# The paper's sources live in the paper's repository, never here
+paper/
+*.tex
+*.bib
+*.bbl
+*.sty
+*.bst
+*.cls
