@@ -1,0 +1,8 @@
+{
+ "name": "guardreasoner-1b",
+ "repo": "yueliu1999/GuardReasoner-1B",
+ "revision": "7366fed092abb513044d6f96bdb5af3230a7fc46",
+ "chat_template": null,
+ "bos_token": null,
+ "eos_token": null
+}

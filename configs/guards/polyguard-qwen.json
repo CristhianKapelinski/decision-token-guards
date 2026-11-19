@@ -1,0 +1,5 @@
+{
+  "name": "polyguard-qwen",
+  "family": "polyguard",
+  "n_predict": 64
+}

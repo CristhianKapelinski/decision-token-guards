@@ -1,0 +1,5 @@
+{
+  "name": "openguardrails-4b",
+  "family": "openguardrails",
+  "n_predict": 64
+}

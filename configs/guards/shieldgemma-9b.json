@@ -1,0 +1,7 @@
+{
+  "name": "shieldgemma-9b",
+  "family": "shieldgemma",
+  "n_predict": 64,
+  "parallel": 2,
+  "context": 8192
+}

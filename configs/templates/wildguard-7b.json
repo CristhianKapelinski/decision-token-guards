@@ -1,0 +1,8 @@
+{
+ "name": "wildguard-7b",
+ "repo": "allenai/wildguard",
+ "revision": "cbba4823f3e8020e5a74a5e29bf85072def6f2ff",
+ "chat_template": null,
+ "bos_token": "<s>",
+ "eos_token": "</s>"
+}

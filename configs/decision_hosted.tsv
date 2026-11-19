@@ -1,0 +1,21 @@
+# Hosted decision models on the router: name, model slug. A slug ending in :free is measured on a fixed sample
+# within the daily free quota; the others run the full protocol.
+# Columns are tab separated; lines starting with # are comments.
+openai-gpt-6-luna	openai/gpt-6-luna-decisions
+gemini-decision-1	google/gemini-decision-1
+jev-1.14	typesafe/jev-1.14
+pplx-decider-v1.3	perplexity/pplx-decider-v1.3:free
+pplx-decider-flash-v1.3	perplexity/pplx-decider-flash-v1.3:free
+microsoft-decision-1.1	microsoft/microsoft-decision-1.1
+clef	cloudflare/clef
+clef-flash	cloudflare/clef-flash
+clef-omni	cloudflare/clef-omni
+liquid-d1.2	liquid/d1.2
+liquid-d1.2-ultra	liquid/d1.2-ultra
+baseten-mammoth-1	baseten/mammoth-1
+baseten-elephant-1	baseten/elephant-1
+baseten-joey-1	baseten/joey-1
+upstage-solar-decide	upstage/solar-decide
+together-tev1	togethercomputer/tev1-4b-experimental
+pplx-decider-v1.2	perplexity/pplx-decider-v1.2
+pplx-decider-flash-v1.2	perplexity/pplx-decider-flash-v1.2

@@ -1,0 +1,5 @@
+{
+  "name": "nemotron-cs-reasoning-4b",
+  "family": "ncsr",
+  "n_predict": 400
+}

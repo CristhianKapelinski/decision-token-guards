@@ -17,6 +17,7 @@ from dtguards.jsonl import Record, read_jsonl, write_jsonl
 
 logger = logging.getLogger(__name__)
 
+COST_DATASET = "jbb"
 FULL_OUTPUT_SUFFIX = "-full_output.jsonl"
 COST_SUFFIX = "-cost.jsonl"
 REASONING_KEY = "full_output_prompt"

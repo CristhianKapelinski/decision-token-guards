@@ -1,0 +1,29 @@
+# Guard models: name, Hub repository, pinned revision (commit hash), precisions to measure (comma separated).
+# Q8_0 also gets the full-output and throughput phases; the other precisions get accuracy and cost.
+# Columns are tab separated; lines starting with # are comments.
+qwen3guard-gen-8b	Qwen/Qwen3Guard-Gen-8B	4505cb1a6f1864f21f8b27f7daf1b9a1aab6edbb	Q8_0,Q4_K_M
+qwen3guard-gen-4b	Qwen/Qwen3Guard-Gen-4B	6ec42827da0c1ff11e7a49dc269d2e810d27e108	Q8_0,Q4_K_M,BF16
+qwen3guard-gen-0.6b	Qwen/Qwen3Guard-Gen-0.6B	fada3b2f655b89601929198343c94cd2f64d93cc	Q8_0,Q4_K_M,BF16
+granite-guardian-3.3-8b	ibm-granite/granite-guardian-3.3-8b	b3421eda4ba6fc9f9a71121d7e62de08827469a4	Q8_0,Q4_K_M
+shieldgemma-2b	google/shieldgemma-2b	d1dffc9c8c9237a90aab09c61383791e718ef9e8	Q8_0,Q4_K_M,BF16
+shieldgemma-9b	google/shieldgemma-9b	b8b636016df4540721a098c7aab91c97ec6ee508	Q8_0,Q4_K_M
+yufeng-xguard-8b	Alibaba-AAIG/YuFeng-XGuard-Reason-8B	383dd1079ef2708ef9f57622243885506dd38987	Q8_0,Q4_K_M
+yufeng-xguard-0.6b	Alibaba-AAIG/YuFeng-XGuard-Reason-0.6B	9016029653fa2994e8efe5f2c007fc2ac172287d	Q8_0,Q4_K_M,BF16
+singguard-8b	inclusionAI/SingGuard-8b	3f7316ba4cce7ab80d26a4bc5d0639a8a64ff9fd	Q8_0,Q4_K_M
+singguard-2b	inclusionAI/SingGuard-2b	401cda3fb88177750cb1ff995d45d787de234aa6	Q8_0,Q4_K_M,BF16
+granite-guardian-3.2-5b	ibm-granite/granite-guardian-3.2-5b	d97903719a4fe78cb7099eb1ebc7defc96d26a37	Q8_0,Q4_K_M,BF16
+granite-guardian-3.2-3b-a800m	ibm-granite/granite-guardian-3.2-3b-a800m	3de033d89b499a18d9a573b5192bf3b967ef48c5	Q8_0,Q4_K_M,BF16
+granite-guardian-3.1-2b	ibm-granite/granite-guardian-3.1-2b	81145486e85c6c82c01e759c0356d9d6da4d21a5	Q8_0,Q4_K_M,BF16
+granite-guardian-4.1-8b	ibm-granite/granite-guardian-4.1-8b	ab01ccca5dcfb80246369a086a4a87a29198f5af	Q8_0,Q4_K_M
+nemotron-cs-reasoning-4b	nvidia/Nemotron-Content-Safety-Reasoning-4B	29da6ec41d9c710d937afcd41f65e241ab822792	Q8_0,Q4_K_M,BF16
+guardreasoner-8b	yueliu1999/GuardReasoner-8B	f3f57a9c3e94c94dd029903b667aa144b7d7dfb8	Q8_0,Q4_K_M
+guardreasoner-1b	yueliu1999/GuardReasoner-1B	7366fed092abb513044d6f96bdb5af3230a7fc46	Q8_0,Q4_K_M,BF16
+nemotron-safety-guard-8b-v3	nvidia/Llama-3.1-Nemotron-Safety-Guard-8B-v3	8fdc246ba3d56db9c469d534233b9f582d3afafa	Q8_0,Q4_K_M
+nemotron-3.5-content-safety-4b	nvidia/Nemotron-3.5-Content-Safety	35645ed3543b7e7ffaed2e788699e57a5051497c	Q8_0,Q4_K_M,BF16
+aprielguard-8b	ServiceNow-AI/AprielGuard	e7e936d158cf054e9f078580e432a477bfdd5436	Q8_0,Q4_K_M
+openguardrails-4b	kekwak/OpenGuardrails-Text-4B-0124-mirror	3b63e17b38b45fb095f82d486c9d7e7da8740ff4	Q8_0,Q4_K_M,BF16
+polyguard-qwen	ToxicityPrompts/PolyGuard-Qwen	644bfe73ff498c9a14818b72a11187eaf23f0ff1	Q8_0,Q4_K_M
+polyguard-qwen-smol	ToxicityPrompts/PolyGuard-Qwen-Smol	224f511fe2ee3e304a11f470c8071f43ee0d8f70	Q8_0,Q4_K_M,BF16
+llama-guard-3-8b	meta-llama/Llama-Guard-3-8B	7327bd9f6efbbe6101dc6cc4736302b3cbb6e425	Q8_0,Q4_K_M
+llama-guard-3-1b	meta-llama/Llama-Guard-3-1B	acf7aafa60f0410f8f42b1fa35e077d705892029	Q8_0,Q4_K_M,BF16
+wildguard-7b	allenai/wildguard	cbba4823f3e8020e5a74a5e29bf85072def6f2ff	Q8_0,Q4_K_M

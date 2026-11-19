@@ -1,0 +1,7 @@
+{
+  "name": "guardreasoner-1b",
+  "family": "guardreasoner",
+  "n_predict": 1536,
+  "parallel": 6,
+  "context": 8192
+}

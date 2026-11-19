@@ -1,0 +1,5 @@
+{
+  "name": "singguard-2b",
+  "family": "singguard",
+  "n_predict": 64
+}

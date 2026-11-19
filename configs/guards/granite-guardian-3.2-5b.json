@@ -1,0 +1,5 @@
+{
+  "name": "granite-guardian-3.2-5b",
+  "family": "granite3x",
+  "n_predict": 64
+}

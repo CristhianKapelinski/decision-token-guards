@@ -1,0 +1,5 @@
+{
+  "name": "shieldgemma-2b",
+  "family": "shieldgemma",
+  "n_predict": 64
+}

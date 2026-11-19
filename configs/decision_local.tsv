@@ -1,0 +1,24 @@
+# Decision models served by llama.cpp: name, GGUF repository, pinned revision, precisions, file-name prefix.
+# The file downloaded for a precision is exactly <prefix><precision>.gguf. A repository of - means the GGUF
+# was produced with `dtguards convert` and placed in gguf/<name>/ beforehand.
+# Columns are tab separated; lines starting with # are comments.
+lev	ggml-org/lev-GGUF	2ef3b3c3ab3defcab1058ab34cac52c467fa9304	Q8_0,Q4_K_M,BF16	lev-
+kev-4b	ggml-org/Kev-4B-GGUF	f4624b6bb7072f1bab726a622c1cad3f96030b9e	Q8_0,Q4_K_M,BF16	Kev-4B-
+kev-9b	ggml-org/Kev-9B-GGUF	6927aa248a75f163aa8fc46260f7cad718d1565b	Q8_0,Q4_K_M	Kev-9B-
+laya	ggml-org/Laya-GGUF	8d62fa9af5c4d00435ee8ceddff7a2d822c8bce5	Q8_0,BF16	Laya-
+h2o-lightning-4b	h2oai/h2o-lightning-4b-gguf	61f8d8b7a8c2d84426d0d143ca187f65d235934b	Q8_0,Q4_K_M,BF16	h2o-lightning-4b-
+clef-flash	ggml-org/Clef-Flash-GGUF	c3d925454595d792d5333da8b35f3c09911f7568	Q8_0,Q4_K_M	Clef-Flash-
+d3-flash	ggml-org/vllm-d3-flash-GGUF	1307737011b75c2d1f389243484296d9d6c54a4f	Q8_0,Q4_K_M	vllm-d3-flash-
+d3-mini	ggml-org/vllm-d3-mini-GGUF	8b29fd3b87373ea85fa59cc2f26251c1591d771a	Q8_0,Q4_K_M,BF16	vllm-d3-mini-
+d3-lite	ggml-org/vllm-d3-lite-GGUF	0d544132bc35075d6346013f56454ea6dc19e640	Q8_0,BF16	vllm-d3-lite-
+d3-nano	ggml-org/vllm-d3-nano-GGUF	f2256dfaff5b8337e8bf67ca064aeef18ee14a79	Q8_0,BF16	vllm-d3-nano-
+d3-edge	ggml-org/vllm-d3-edge-GGUF	e59a4bd76e00c243e08f01182f55fd1893142d95	Q8_0,BF16	vllm-d3-edge-
+d1-3b	LiquidAI/d1-3B-GGUF	bb1e436ea78eb96a3f1acb6da865f70c2fbeb563	Q8_0,Q4_K_M,BF16	d1-3B-
+d1-2b	LiquidAI/d1-2B-GGUF	4a181094d1b6addfaa3a0956f78e7ab2aa406a0c	Q8_0,Q4_K_M,BF16	d1-2B-
+granite-switch-8b	ibm-granite/granite-switch-4.1-8b-GGUF	130829b9f34ea491d33c58e436479c27175a2c82	Q8_0,Q4_K_M	granite-switch-4.1-8b-
+openjev-flash-9b	-	-	Q8_0,Q4_K_M	openjev-flash-9b-
+d1-omni-2b	LiquidAI/d1-Omni-2B-GGUF	36707287af55fc9ab03e34bda6a6cc82075499b1	Q8_0,BF16	d1-Omni-2B-
+d1-omni-600m	LiquidAI/d1-omni-600M-GGUF	8eb2d2a1c5404bba8a34a88bd8e159c242197d51	Q8_0,BF16	d1-omni-600M-
+standard-one-8b	StandardThinking/StandardOne-8B-GGUF	e3670b388a033a3176edeeead43f5c15718e3cb5	Q8_0,Q4_K_M	StandardOne-8B-
+standard-one-3b	StandardThinking/StandardOne-3B-GGUF	0fd4d517e2d73d947151eb1c931e9fa203ddcab4	Q8_0,Q4_K_M,BF16	StandardOne-3B-
+nimble-9b	ggml-org/Bespoke-Nimble-9B-v3-GGUF	679d9dee38a9f8e2dea7c0db2d638bb75e90ecf5	Q8_0,Q4_K_M	Bespoke-Nimble-9B-v3-

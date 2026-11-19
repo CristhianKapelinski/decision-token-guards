@@ -1,0 +1,7 @@
+{
+  "name": "aprielguard-8b",
+  "family": "aprielguard",
+  "n_predict": 64,
+  "parallel": 4,
+  "context": 8192
+}

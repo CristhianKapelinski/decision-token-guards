@@ -1,0 +1,5 @@
+{
+  "name": "llama-guard-3-8b",
+  "family": "llamaguard",
+  "n_predict": 64
+}

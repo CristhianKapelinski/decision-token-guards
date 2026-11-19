@@ -23,6 +23,21 @@ class HttpError(RuntimeError):
         self.body = body
 
 
+def _send(url: str, body: Mapping[str, Any] | None, headers: Mapping[str, str] | None, timeout: float) -> bytes:
+    """GET (without ``body``) or POST (with ``body``); raises :class:`HttpError` for an error status."""
+    merged = {"User-Agent": USER_AGENT, **(headers or {})}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        merged.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(url, data=data, headers=merged, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return reply.read()
+    except urllib.error.HTTPError as error:
+        raise HttpError(error.code, error.read()[:ERROR_BODY_LIMIT].decode("utf-8", "replace")) from None
+
+
 def request_json(
     url: str,
     *,
@@ -34,17 +49,12 @@ def request_json(
 
     Raises :class:`HttpError` for an error status; transport failures propagate as ``urllib`` errors.
     """
-    merged = {"User-Agent": USER_AGENT, **(headers or {})}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode()
-        merged.setdefault("Content-Type", "application/json")
-    request = urllib.request.Request(url, data=data, headers=merged, method="POST" if body is not None else "GET")
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
-            return json.load(reply)
-    except urllib.error.HTTPError as error:
-        raise HttpError(error.code, error.read()[:ERROR_BODY_LIMIT].decode("utf-8", "replace")) from None
+    return json.loads(_send(url, body, headers, timeout))
+
+
+def get_text(url: str, *, headers: Mapping[str, str] | None = None, timeout: float = 60.0) -> str:
+    """GET ``url`` and decode the reply as UTF-8 text."""
+    return _send(url, None, headers, timeout).decode("utf-8")
 
 
 def post_json(

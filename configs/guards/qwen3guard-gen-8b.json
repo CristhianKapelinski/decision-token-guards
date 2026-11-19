@@ -1,0 +1,5 @@
+{
+  "name": "qwen3guard-gen-8b",
+  "family": "qwen3guard",
+  "n_predict": 64
+}

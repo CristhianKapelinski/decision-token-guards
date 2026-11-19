@@ -36,11 +36,11 @@ from typing import Any
 from dtguards.config import Settings
 from dtguards.hub import DATASETS, download, fetch_url, sha256_file
 from dtguards.jsonl import Record, read_jsonl, write_jsonl
+from dtguards.sampling import COST_DATASET
 from dtguards.schema import TASK_REQUEST, TASK_RESPONSE
 
 logger = logging.getLogger(__name__)
 
-COST_DATASET = "jbb"
 OPENAI_MARKS = ("S", "H", "V", "HR", "SH", "S3", "H2", "V2")
 CSV_FIELD_LIMIT = 1 << 30
 

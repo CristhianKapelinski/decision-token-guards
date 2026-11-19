@@ -1,0 +1,5 @@
+{
+  "name": "nemotron-safety-guard-8b-v3",
+  "family": "nemotron_v3",
+  "n_predict": 64
+}

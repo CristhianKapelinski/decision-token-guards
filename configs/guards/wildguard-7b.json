@@ -1,0 +1,5 @@
+{
+  "name": "wildguard-7b",
+  "family": "wildguard",
+  "n_predict": 64
+}
