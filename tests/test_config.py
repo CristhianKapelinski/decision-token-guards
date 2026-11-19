@@ -1,0 +1,41 @@
+from pathlib import Path
+
+from dtguards.config import Settings
+
+
+def test_defaults_when_environment_is_empty():
+    settings = Settings.from_env({})
+    assert settings.work_dir == Path("runs")
+    assert settings.threshold == 0.5
+    assert settings.max_error_rate == 0.02
+    assert settings.min_label_mass == 0.5
+    assert settings.full_output_sample == 300
+    assert settings.hf_token is None
+    assert settings.api_key_file is None
+    assert settings.hosted_decisions_url == "https://openrouter.ai/api/alpha/decisions"
+
+
+def test_environment_overrides_every_kind_of_value():
+    settings = Settings.from_env(
+        {
+            "DTG_WORK_DIR": "/data/work",
+            "DTG_THRESHOLD": "0.4",
+            "DTG_DOWNLOAD_THREADS": "4",
+            "DTG_HF_ENDPOINT": "http://localhost:9/",
+            "DTG_ROUTER_BASE_URL": "http://router.local/api/",
+            "DTG_API_KEY_FILE": "/secrets/key.txt",
+            "HF_TOKEN": "token-value",
+        }
+    )
+    assert settings.work_dir == Path("/data/work")
+    assert settings.threshold == 0.4
+    assert settings.download_threads == 4
+    assert settings.hf_endpoint == "http://localhost:9"
+    assert settings.hosted_decisions_url == "http://router.local/api/alpha/decisions"
+    assert settings.api_key_file == Path("/secrets/key.txt")
+    assert settings.hf_token == "token-value"
+
+
+def test_config_dir_override_and_default_exist():
+    assert Settings.from_env({"DTG_CONFIG_DIR": "/elsewhere"}).config_dir == Path("/elsewhere")
+    assert Settings.from_env({}).config_dir.name == "configs"
