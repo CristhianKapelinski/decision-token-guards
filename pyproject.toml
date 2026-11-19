@@ -49,4 +49,5 @@ src = ["src", "tests"]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B011"]
+"src/dtguards/prompts.py" = ["E501"]  # policy texts are reproduced verbatim from the model cards
+"tests/*" = ["E501"]

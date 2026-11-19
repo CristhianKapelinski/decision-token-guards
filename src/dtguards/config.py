@@ -45,6 +45,7 @@ class Settings:
     full_output_sample: int = 300
     reasoning_sample: int = 150
     reasoning_cost_items: int = 100
+    template_date: str | None = None
     convert_script: str = "/app/convert_hf_to_gguf.py"
     quantize_bin: str = "/app/llama-quantize"
 
@@ -90,6 +91,7 @@ class Settings:
             full_output_sample=count("FULL_OUTPUT_SAMPLE", cls.full_output_sample),
             reasoning_sample=count("REASONING_SAMPLE", cls.reasoning_sample),
             reasoning_cost_items=count("REASONING_COST_ITEMS", cls.reasoning_cost_items),
+            template_date=env.get(PREFIX + "TEMPLATE_DATE") or None,
             convert_script=text("CONVERT_SCRIPT", cls.convert_script),
             quantize_bin=text("QUANTIZE_BIN", cls.quantize_bin),
         )
