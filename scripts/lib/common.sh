@@ -1,0 +1,141 @@
+#!/bin/bash
+# Shared settings and helpers for the measurement scripts; sourced, never executed.
+#
+# Every host-specific value is an environment variable with a default. Paths follow one layout under
+# DTG_WORK_DIR:
+#   data/            items.jsonl, cost.jsonl, items-late.jsonl, free_sample.jsonl (see `dtguards datasets build`)
+#   prompts/         <guard>.jsonl, <guard>-full_output.jsonl, <guard>-cost.jsonl (see `dtguards prompts build`)
+#   prompts-late/    the same files for the late items (optional)
+#   gguf/            model files, deleted after each measurement unless DTG_KEEP_GGUF=1
+#   results/         one folder per guard and precision (results-hosted/ for the hosted decision models)
+#
+# DTG                       command that runs the CLI; may be several words, e.g. "uv run dtguards" (default: dtguards)
+# DTG_WORK_DIR              root of the layout above (default: ./runs)
+# DTG_CONFIG_DIR            guard configs and queue lists (default: <repo>/configs)
+# DTG_SERVER_PORT           local port of llama-server (default: 8097)
+# DTG_SERVER_WAIT_TICKS     health checks before a server that does not come up is declared failed (default: 900)
+# DTG_SERVER_WAIT_INTERVAL  seconds between health checks (default: 0.5)
+# DTG_IDLE_SECONDS          idle baseline before the first phase (default: 20)
+# DTG_GPU_SAMPLE_MS         nvidia-smi sampling interval in milliseconds (default: 200)
+# DTG_GPU_IDLE_MAX_UTIL     utilization (percent) the GPU must stay under before a timed phase (default: 5)
+# DTG_GPU_PROBES            utilization samples per idle check (default: 10)
+# DTG_GPU_PROBE_INTERVAL    seconds between those samples (default: 1)
+# DTG_GPU_IDLE_ROUNDS       idle checks before giving up and noting it in warnings.txt (default: 60)
+# DTG_GPU_IDLE_RETRY        seconds between idle checks (default: 30)
+#
+# A machine without nvidia-smi still runs: GPU sampling and the idle check are skipped and the run says so in
+# warnings.txt, so only the energy and memory columns are missing.
+
+DTG_REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+DTG=${DTG:-dtguards}
+DTG_WORK_DIR=${DTG_WORK_DIR:-$PWD/runs}
+mkdir -p "$DTG_WORK_DIR" && DTG_WORK_DIR=$(cd "$DTG_WORK_DIR" && pwd)  # absolute: it is bind-mounted into containers
+DTG_CONFIG_DIR=${DTG_CONFIG_DIR:-$DTG_REPO_DIR/configs}
+DTG_SERVER_PORT=${DTG_SERVER_PORT:-8097}
+DTG_SERVER_WAIT_TICKS=${DTG_SERVER_WAIT_TICKS:-900}
+DTG_SERVER_WAIT_INTERVAL=${DTG_SERVER_WAIT_INTERVAL:-0.5}
+DTG_IDLE_SECONDS=${DTG_IDLE_SECONDS:-20}
+DTG_GPU_SAMPLE_MS=${DTG_GPU_SAMPLE_MS:-200}
+DTG_GPU_IDLE_MAX_UTIL=${DTG_GPU_IDLE_MAX_UTIL:-5}
+DTG_GPU_PROBES=${DTG_GPU_PROBES:-10}
+DTG_GPU_PROBE_INTERVAL=${DTG_GPU_PROBE_INTERVAL:-1}
+DTG_GPU_IDLE_ROUNDS=${DTG_GPU_IDLE_ROUNDS:-60}
+DTG_GPU_IDLE_RETRY=${DTG_GPU_IDLE_RETRY:-30}
+export DTG_WORK_DIR DTG_CONFIG_DIR
+
+DATA_DIR=$DTG_WORK_DIR/data
+PROMPTS_DIR=$DTG_WORK_DIR/prompts
+PROMPTS_LATE_DIR=$DTG_WORK_DIR/prompts-late
+GGUF_DIR=$DTG_WORK_DIR/gguf
+RESULTS_DIR=$DTG_WORK_DIR/results
+
+if command -v nvidia-smi >/dev/null 2>&1; then HAVE_GPU=1; else HAVE_GPU=0; fi
+
+# mark NAME: append NAME and the wall-clock time to the phase table of the current run
+mark() { echo "$1,$(date +%s.%N)" >> "$RUN_DIR/phases.csv"; }
+
+# record_apps LABEL: the processes using the GPU at the start of a phase (another process invalidates the phase)
+record_apps() {
+  [ "$HAVE_GPU" = 1 ] || return 0
+  echo "$1,$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/apps.csv"
+}
+
+# describe_gpu: time zone and GPU facts of the run
+describe_gpu() {
+  date +%z > "$RUN_DIR/tz.txt"
+  if [ "$HAVE_GPU" = 1 ]; then
+    nvidia-smi --query-gpu=name,driver_version,memory.total,power.limit --format=csv,noheader > "$RUN_DIR/gpu_info.txt"
+  else
+    echo "nvidia-smi not found: GPU sampling skipped" >> "$RUN_DIR/warnings.txt"
+  fi
+}
+
+# start_gpu_sampler: sample memory, utilization and power into gpu.csv until stop_gpu_sampler
+SAMPLER_PID=""
+start_gpu_sampler() {
+  [ "$HAVE_GPU" = 1 ] || return 0
+  nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu,power.draw --format=csv,noheader,nounits \
+    -lms "$DTG_GPU_SAMPLE_MS" >> "$RUN_DIR/gpu.csv" &
+  SAMPLER_PID=$!
+}
+stop_gpu_sampler() {
+  [ -n "$SAMPLER_PID" ] && kill "$SAMPLER_PID" 2>/dev/null
+  SAMPLER_PID=""
+  return 0
+}
+
+# wait_gpu_idle: before a timed phase, with our server stopped or idle, the GPU must stay under
+# DTG_GPU_IDLE_MAX_UTIL percent for DTG_GPU_PROBES seconds (a process that only holds memory does not count).
+# After DTG_GPU_IDLE_ROUNDS checks it carries on and notes the other processes in warnings.txt, so the phase is
+# marked suspect in the analysis instead of the run being refused.
+wait_gpu_idle() {
+  [ "$HAVE_GPU" = 1 ] || return 0
+  local round probe peak
+  for round in $(seq 1 "$DTG_GPU_IDLE_ROUNDS"); do
+    peak=$(for probe in $(seq 1 "$DTG_GPU_PROBES"); do
+      nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
+      sleep "$DTG_GPU_PROBE_INTERVAL"
+    done | sort -n | tail -1)
+    [ "${peak:-0}" -le "$DTG_GPU_IDLE_MAX_UTIL" ] && return 0
+    sleep "$DTG_GPU_IDLE_RETRY"
+  done
+  echo "GPU in use by another process after $DTG_GPU_IDLE_ROUNDS checks: $(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/warnings.txt"
+}
+
+# wait_for_server URL TICKS INTERVAL ALIVE_COMMAND...: 0 once /health answers ok; 1 if the server died or timed out
+wait_for_server() {
+  local url=$1 ticks=$2 interval=$3 i health
+  shift 3
+  for i in $(seq 1 "$ticks"); do
+    health=$(curl -s -m 3 "$url/health" || true)
+    case $health in *'"ok"'*) return 0 ;; esac
+    "$@" || return 1
+    sleep "$interval"
+  done
+  return 1
+}
+
+# container_running NAME
+container_running() { [ -n "$(docker ps -q -f "name=^$1\$")" ]; }
+
+# docker_server NAME IMAGE GGUF CONTEXT PARALLEL [EXTRA llama-server ARGS...]: start llama-server in a container
+# that sees the GPU(s) named by DTG_DOCKER_GPUS (default: all; empty for CPU only) and the model read-only.
+docker_server() {
+  local name=$1 image=$2 gguf=$3 context=$4 parallel=$5
+  shift 5
+  local gpu_args=()
+  [ -n "${DTG_DOCKER_GPUS-all}" ] && gpu_args=(--gpus "${DTG_DOCKER_GPUS-all}")
+  docker rm -f "$name" >/dev/null 2>&1
+  docker run -d --name "$name" "${gpu_args[@]}" -p "127.0.0.1:$DTG_SERVER_PORT:8080" \
+    -v "$(dirname "$gguf"):/g:ro" "$image" -m "/g/$(basename "$gguf")" -ngl "${DTG_GPU_LAYERS:-999}" \
+    -c $((context * parallel)) --parallel "$parallel" "$@" --host 0.0.0.0 --port 8080 >/dev/null
+}
+
+# queue_rows FILE: the non-comment, non-blank lines of a queue list
+queue_rows() { grep -v '^[[:space:]]*\(#\|$\)' "$1"; }
+
+# json_number FILE KEY: the integer value of KEY in a flat JSON file, empty when absent
+json_number() { grep -o "\"$2\": *[0-9]*" "$1" | grep -o '[0-9]*$' || true; }
+
+# has_stage STAGE: whether STAGE is in the comma-separated list in STAGES
+has_stage() { [[ ,$STAGES, == *,$1,* ]]; }

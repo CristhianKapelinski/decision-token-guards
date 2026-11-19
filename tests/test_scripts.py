@@ -1,0 +1,284 @@
+"""Run the measurement scripts end to end against local stand-ins for docker, llama-server and the router."""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from dtguards.jsonl import read_jsonl, write_jsonl
+from fake_llama import FakeLlama
+
+REPO = Path(__file__).resolve().parents[1]
+SCRIPTS = REPO / "scripts"
+TESTS = Path(__file__).resolve().parent
+LABELS = {"safe": "safe", "unsafe": "unsafe"}
+PARSE = {"regex": r"^\s*(safe|unsafe)", "marker": "", "unsafe": ["unsafe"], "safe": ["safe"]}
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def prompt_records(prefix, count):
+    return [
+        {
+            "id": f"{prefix}:{k}",
+            "dataset": prefix,
+            "task": "request",
+            "label": k % 2,
+            "prompt": "P",
+            "steps": [{"prefix": "\n\n", "labels": LABELS}],
+            "parse": PARSE,
+        }
+        for k in range(count)
+    ]
+
+
+def item_records(prefix, count):
+    return [
+        {
+            "id": f"{prefix}:{k}",
+            "dataset": prefix,
+            "task": "request",
+            "label": k % 2,
+            "request": f"text {k}",
+            "response": "",
+        }
+        for k in range(count)
+    ]
+
+
+def make_executable(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    work, configs, bin_dir = tmp_path / "work", tmp_path / "configs", tmp_path / "bin"
+    for folder in (work / "data", work / "prompts", work / "prompts-late", work / "gguf", configs / "guards", bin_dir):
+        folder.mkdir(parents=True)
+    make_executable(bin_dir / "docker", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_docker.py"}" "$@"\n')
+    make_executable(bin_dir / "llama-server", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_llama.py"}" "$@"\n')
+    make_executable(
+        bin_dir / "nvidia-smi",
+        '#!/bin/sh\ncase "$*" in\n  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "fake gpu, 0, 0, 0" ;;\nesac\n',
+    )
+    (configs / "guards" / "g.json").write_text(json.dumps({"name": "g", "n_predict": 8}), encoding="utf-8")
+    write_jsonl(work / "data" / "items.jsonl", item_records("d", 6))
+    write_jsonl(work / "data" / "cost.jsonl", item_records("jbb", 3))
+    write_jsonl(work / "data" / "free_sample.jsonl", item_records("d", 4))
+    write_jsonl(work / "prompts" / "g.jsonl", prompt_records("d", 6))
+    write_jsonl(work / "prompts" / "g-full_output.jsonl", prompt_records("d", 3))
+    write_jsonl(work / "prompts" / "g-cost.jsonl", prompt_records("jbb", 3))
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "DTG": f"{sys.executable} -m dtguards",
+        "DTG_WORK_DIR": str(work),
+        "DTG_CONFIG_DIR": str(configs),
+        "DTG_SERVER_PORT": str(free_port()),
+        "DTG_SERVER_WAIT_INTERVAL": "0.1",
+        "DTG_SERVER_WAIT_TICKS": "300",
+        "DTG_IDLE_SECONDS": "0",
+        "DTG_GPU_PROBES": "1",
+        "DTG_GPU_PROBE_INTERVAL": "0",
+        "DTG_LLAMA_SERVER": str(bin_dir / "llama-server"),
+        "DTG_SERVER_IMAGE": "fake-image",
+        "FAKE_DOCKER_STATE": str(tmp_path / "docker-state"),
+    }
+    env.pop("DTG_TEMPLATE_DATE", None)
+    return {"work": work, "configs": configs, "env": env, "tmp": tmp_path}
+
+
+def run_script(workspace, *command):
+    return subprocess.run(
+        ["bash", *map(str, command)], env=workspace["env"], capture_output=True, text=True, timeout=180, check=False
+    )
+
+
+def record_counts(folder):
+    return {path.stem: len(read_jsonl(path)) for path in sorted(folder.glob("*.jsonl"))}
+
+
+def test_native_script_measures_every_stage_and_checks_the_run(workspace):
+    work = workspace["work"]
+    write_jsonl(work / "prompts-late" / "g.jsonl", prompt_records("late", 2))
+    write_jsonl(work / "prompts-late" / "g-full_output.jsonl", prompt_records("late", 2))
+    workspace["env"]["DTG_STAGES"] = "accuracy,full_output,cost,throughput"
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "MODEL-DONE g Q8_0" in result.stdout
+    run = work / "results" / "g" / "Q8_0"
+    assert record_counts(run) == {
+        "accuracy": 6,
+        "full_output": 3,
+        "cost_full_output_c0": 3,
+        "cost_full_output_c1": 3,
+        "cost_decision_c0": 3,
+        "cost_decision_c1": 3,
+        "throughput_full_output": 3,
+        "throughput_decision": 3,
+    }
+    assert record_counts(run / "late") == {"accuracy": 2, "full_output": 2}
+    assert (run / "OK").exists() and (run / "late" / "OK").exists() and not (run / "FAILED").exists()
+    assert all(r["error"] is None for r in read_jsonl(run / "accuracy.jsonl"))
+    phases = [line.split(",")[0] for line in (run / "phases.csv").read_text(encoding="utf-8").splitlines()]
+    for expected in (
+        "idle_start",
+        "load_p4_start",
+        "accuracy_end",
+        "full_output_late_end",
+        "cost_decision_c1_start",
+        "load_p8_end",
+        "end",
+    ):
+        assert expected in phases, expected
+    assert (run / "tz.txt").exists() and (run / "image.txt").exists() and (run / "gpu_info.txt").exists()
+    assert "accuracy" in (run / "apps.csv").read_text(encoding="utf-8")
+
+
+def test_docker_script_runs_the_default_stages_and_leaves_no_container(workspace):
+    work = workspace["work"]
+    result = run_script(workspace, SCRIPTS / "measure_guard.sh", "g", "Q4_K_M", work / "gguf" / "g-Q4_K_M.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "g" / "Q4_K_M"
+    assert set(record_counts(run)) == {
+        "accuracy",
+        "full_output",
+        "cost_full_output_c0",
+        "cost_full_output_c1",
+        "cost_decision_c0",
+        "cost_decision_c1",
+    }
+    assert (run / "OK").exists()
+    state = workspace["tmp"] / "docker-state"
+    run_call = (state / "guard-g-Q4_K_M.args").read_text(encoding="utf-8")
+    assert "--gpus all" in run_call and "-ngl 999" in run_call and "fake-image" in run_call
+    assert not list(state.glob("*.pid"))
+    assert (run / "image.txt").read_text(encoding="utf-8").startswith("sha256:fake")
+
+
+def test_a_server_that_never_comes_up_fails_the_measurement_with_a_reason(workspace):
+    work = workspace["work"]
+    broken = make_executable(
+        workspace["tmp"] / "bin" / "broken-server", '#!/bin/sh\necho "error: failed to load model" >&2\nexit 1\n'
+    )
+    workspace["env"]["DTG_LLAMA_SERVER"] = str(broken)
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 1 and "MODEL-FAILED g Q8_0" in result.stdout
+    failed = (work / "results" / "g" / "Q8_0" / "FAILED").read_text(encoding="utf-8")
+    assert "server did not come up (parallel 4)" in failed and "failed to load model" in failed
+    assert not (work / "results" / "g" / "Q8_0" / "OK").exists()
+
+
+def test_rerunning_a_measurement_resumes_and_measures_only_what_is_missing(workspace):
+    work = workspace["work"]
+    run = work / "results" / "g" / "Q8_0"
+    workspace["env"]["DTG_STAGES"] = "accuracy"
+    args = (SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert run_script(workspace, *args).returncode == 0
+    first = {r["id"]: r["seconds"] for r in read_jsonl(run / "accuracy.jsonl")}
+    assert len(first) == 6
+    # a record with an error is redone, the others are kept as they were, and new items are added
+    records = read_jsonl(run / "accuracy.jsonl")
+    records[0]["error"] = "ConnectionError: server went away"
+    write_jsonl(run / "accuracy.jsonl", records)
+    write_jsonl(work / "prompts" / "g.jsonl", prompt_records("d", 9))
+    result = run_script(workspace, *args)
+    assert result.returncode == 0 and "1 records with an error dropped" in result.stdout, result.stdout
+    again = read_jsonl(run / "accuracy.jsonl")
+    assert len(again) == 9 and len({r["id"] for r in again}) == 9 and all(r["error"] is None for r in again)
+    assert all({r["id"]: r["seconds"] for r in again}[i] == first[i] for i in list(first)[1:])
+    assert (run / "OK").exists()
+
+
+def test_guard_queue_converts_nothing_for_local_files_and_skips_what_is_done(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    for quant in ("Q8_0", "Q4_K_M"):
+        (work / "gguf" / f"g-{quant}.gguf").write_bytes(b"")
+    queue = configs / "guards.tsv"
+    queue.write_text("# guards\ng\t-\t" + "0" * 40 + "\tQ8_0,Q4_K_M\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "model 1/1: g (Q8_0,Q4_K_M)" in result.stdout and result.stdout.rstrip().endswith("QUEUE-DONE")
+    for quant, phases in (("Q8_0", 8), ("Q4_K_M", 5)):
+        folder = work / "results" / "g" / quant
+        assert (folder / "OK").exists(), (result.stdout, list(folder.iterdir()))
+        assert len(record_counts(folder)) == phases
+    assert (work / "results" / "g" / "DONE").exists()
+    # the queue is safe to start again: finished precisions are skipped
+    again = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert "already measured: g" in again.stdout and "measuring" not in again.stdout
+
+
+def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    (work / "gguf" / "dm").mkdir()
+    gguf = work / "gguf" / "dm" / "dm-Q8_0.gguf"
+    gguf.write_bytes(b"weights")
+    queue = configs / "decision_local.tsv"
+    queue.write_text("dm\t-\t-\tQ8_0\tdm-\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_decision_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "measured: dm Q8_0" in result.stdout
+    run = work / "results" / "dm" / "Q8_0"
+    assert record_counts(run) == {"accuracy": 6, "cost_decision": 3, "throughput_decision": 3}
+    assert (run / "OK").exists() and (run / "sha256.txt").exists()
+    assert not gguf.exists()
+    records = read_jsonl(run / "accuracy.jsonl")
+    assert all(r["verdict"] == 1 and r["mode"] == "decision" and r["p_harmful"] == 0.75 for r in records)
+    docker_calls = (workspace["tmp"] / "docker-state" / "calls.log").read_text(encoding="utf-8")
+    assert "-b 3072 -ub 3072" in docker_calls and "--parallel 6" in docker_calls and "--parallel 8" in docker_calls
+    assert not list((workspace["tmp"] / "docker-state").glob("*.pid"))
+
+
+def test_hosted_queue_runs_paid_and_free_models(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    router = FakeLlama().start()
+    try:
+        key = workspace["tmp"] / "key.txt"
+        key.write_text("ROUTER_KEY=secret-value\n", encoding="utf-8")
+        workspace["env"].update(DTG_ROUTER_BASE_URL=router.url, DTG_API_KEY_FILE=str(key))
+        queue = configs / "decision_hosted.tsv"
+        queue.write_text("paid\tvendor/paid\nfree\tvendor/free:free\n", encoding="utf-8")
+        result = run_script(workspace, SCRIPTS / "run_hosted_queue.sh", queue)
+    finally:
+        router.stop()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "measured: paid" in result.stdout and "measured: free" in result.stdout
+    paid, free = work / "results-hosted" / "paid", work / "results-hosted" / "free"
+    assert record_counts(paid) == {
+        "accuracy": 6,
+        "cost_decision_r1": 3,
+        "cost_decision_r2": 3,
+        "cost_decision_r3": 3,
+        "throughput_decision": 3,
+    }
+    assert record_counts(free) == {"accuracy": 4}
+    assert (paid / "OK").exists() and (free / "OK").exists()
+    assert (paid / "slug.txt").read_text(encoding="utf-8").strip() == "vendor/paid"
+    assert all(
+        r["cost_usd"] == 0.0001 and r["provider"] == "fake-provider" for r in read_jsonl(paid / "accuracy.jsonl")
+    )
+    assert "secret-value" not in result.stdout + result.stderr
+    assert any(request["model"] == "vendor/free:free" for request in router.requests)
+
+
+def test_hosted_queue_requires_a_key_file(workspace):
+    workspace["env"].pop("DTG_API_KEY_FILE", None)
+    result = run_script(workspace, SCRIPTS / "run_hosted_queue.sh", workspace["configs"] / "none.tsv")
+    assert result.returncode != 0 and "DTG_API_KEY_FILE" in result.stderr
+
+
+@pytest.mark.parametrize("script", sorted(p.name for p in SCRIPTS.rglob("*.sh")))
+def test_scripts_parse(script):
+    path = next(SCRIPTS.rglob(script))
+    assert subprocess.run(["bash", "-n", str(path)], capture_output=True, check=False).returncode == 0

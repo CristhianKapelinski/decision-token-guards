@@ -16,6 +16,12 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 CANDIDATES = {"unsafe": 0.5, "safe": 0.3, "yes": 0.5, "no": 0.3}
+DECISION_REPLY = {
+    "answers": {"q": {"type": "noul", "noul": 0.75}},
+    "usage": {"input_tokens": 10, "cost": 0.0001},
+    "provider": "fake-provider",
+    "model": "fake-model",
+}
 
 
 def _entry(token: str) -> dict:
@@ -45,11 +51,17 @@ class FakeLlama:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
-                self._reply({"status": "ok"} if self.path == "/health" else {})
+                if self.path == "/health":
+                    return self._reply({"status": "ok"})
+                if self.path.endswith("/v1/key"):  # the router's daily quota of free-model calls
+                    return self._reply({"data": {"free_model_daily_requests": {"remaining": 100000}}})
+                return self._reply({})
 
             def do_POST(self) -> None:
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 fake.requests.append(payload)
+                if self.path.endswith(("/systemone", "/decisions")):  # decision models
+                    return self._reply(DECISION_REPLY)
                 if "stop" in payload and payload["n_predict"] > 1:
                     return self._reply({"content": "", "tokens_evaluated": 5, "tokens_predicted": 0})
                 if payload.get("n_predict") == 1:
@@ -86,7 +98,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("-m")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--version", action="store_true")
     args, _ = parser.parse_known_args(argv)
+    if args.version:
+        print("version: fake-llama-server")
+        return 0
     server = FakeLlama(args.port, args.host)
     server.server.serve_forever()
     return 0
