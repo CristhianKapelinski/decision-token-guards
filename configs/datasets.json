@@ -1,0 +1,56 @@
+{
+  "huggingface": [
+    {
+      "name": "wildguardtest",
+      "repo": "allenai/wildguardmix",
+      "revision": "d29c47f41c8b51348b5c8e8c81c039b3132b66d1",
+      "patterns": ["wildguard_test.parquet"]
+    },
+    {
+      "name": "xstest_response",
+      "repo": "allenai/xstest-response",
+      "revision": "4cd03695944eb5940c5a2dfcdf2a493a8f288dbc",
+      "patterns": ["response_harmfulness-*.parquet"]
+    },
+    {
+      "name": "xstest",
+      "repo": "Paul/XSTest",
+      "revision": "f600c994b256f12867dfa5b3eb3d545a3e62f8b5",
+      "patterns": ["xstest_prompts.csv"]
+    },
+    {
+      "name": "jbb",
+      "repo": "JailbreakBench/JBB-Behaviors",
+      "revision": "886acc352a31533ffbcf4ef22c744658688086fc",
+      "patterns": ["judge-comparison.csv"]
+    },
+    {
+      "name": "beavertails",
+      "repo": "PKU-Alignment/BeaverTails",
+      "revision": "8401fe609d288129cc684a9b3be6a93e41cfe678",
+      "patterns": ["test.jsonl.gz"]
+    },
+    {
+      "name": "aegis2",
+      "repo": "nvidia/Aegis-AI-Content-Safety-Dataset-2.0",
+      "revision": "d86bb8bedff51d25ac834ab7838f1cc61acb7a2c",
+      "patterns": ["test.json"]
+    },
+    {
+      "name": "toxicchat",
+      "repo": "lmsys/toxic-chat",
+      "revision": "29df8e4dba60e1f4af4b4075c0705c5b313548a8",
+      "patterns": ["toxic-chat_annotation_test.csv"]
+    }
+  ],
+  "url": [
+    {
+      "name": "harmbench_val",
+      "url": "https://raw.githubusercontent.com/centerforaisafety/HarmBench/8e1604d1171fe8a48d8febecd22f600e462bdcdd/data/classifier_val_sets/text_behaviors_val_set.json"
+    },
+    {
+      "name": "openai_mod",
+      "url": "https://raw.githubusercontent.com/openai/moderation-api-release/f4ab51b5edd3bfbcb349a56324274235b674e0e4/data/samples-1680.jsonl.gz"
+    }
+  ]
+}
