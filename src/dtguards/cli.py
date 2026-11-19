@@ -189,7 +189,10 @@ def _add_run_options(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     """The ``dtguards`` argument parser."""
-    parser = argparse.ArgumentParser(prog="dtguards", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="dtguards",
+        description="Measure LLM safety guards by reading the decision token instead of generating the verdict.",
+    )
     parser.add_argument("--version", action="version", version=f"dtguards {__version__}")
     parser.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")

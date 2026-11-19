@@ -89,7 +89,7 @@ def read_decision(
         )
         input_tokens += reply.get("tokens_evaluated") or 0
         by_label, by_class = label_distribution((reply.get("completion_probabilities") or [{}])[0], step["labels"])
-        previous = max(by_label, key=by_label.get) if by_label else next(iter(step["labels"]))
+        previous = max(by_label, key=lambda label: by_label[label]) if by_label else next(iter(step["labels"]))
         prompt += previous
         steps_read.append({"label": previous, "probs": {key: round(value, 6) for key, value in by_label.items()}})
     p_harmful, mass = harmful_probability(by_class)
@@ -108,7 +108,7 @@ def _verdict_position(completions: list[Record], parse: Mapping[str, Any], label
     marker = parse.get("marker", "")
     written = ""
     for index, entry in enumerate(completions):
-        token = entry.get("token", entry.get("tok_str", ""))
+        token = entry.get("token", entry.get("tok_str")) or ""
         at_start = marker == "" and written.strip() == ""
         after_marker = bool(marker) and written.rstrip().endswith(marker.rstrip())
         if (at_start or after_marker) and classify_token(token, labels) is not None:

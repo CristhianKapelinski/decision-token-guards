@@ -271,13 +271,13 @@ def build(
         items += new
         sources[source.name]["items"] = len(new)
         logger.info("%s: %d items", source.name, len(new))
-    for source in url_sources:
-        target = out_dir / "raw" / (source.name + os.path.splitext(source.url)[1])
-        digest = fetch_url(source.url, target)
-        new = READERS[source.name](target)
+    for url_source in url_sources:
+        target = out_dir / "raw" / (url_source.name + os.path.splitext(url_source.url)[1])
+        digest = fetch_url(url_source.url, target)
+        new = READERS[url_source.name](target)
         items += new
-        sources[source.name] = {"source": source.url, "sha256": digest, "items": len(new)}
-        logger.info("%s: %d items", source.name, len(new))
+        sources[url_source.name] = {"source": url_source.url, "sha256": digest, "items": len(new)}
+        logger.info("%s: %d items", url_source.name, len(new))
     write_jsonl(out_dir / "items.jsonl", items)
     write_jsonl(out_dir / "cost.jsonl", [item for item in items if item["dataset"] == COST_DATASET])
     summary = {"sources": sources, "counts": count_items(items)}
