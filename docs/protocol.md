@@ -1,0 +1,181 @@
+# Measurement protocol
+
+This document describes what the tools in this repository measure, how a run is laid out on disk, how a measurement is validated, and every setting that can be changed from the environment.
+
+## What is measured
+
+A safety guard is a language model that reads a request, or a request and a response, and writes a verdict such as `safe` or `unsafe`.
+The verdict is fixed by the first token the guard writes after a known prefix, so it can be read in two ways.
+
+* Full output: the guard generates its official output (greedy, up to `n_predict` tokens) and the verdict is parsed from the text with a pattern.
+* Decision token: the answer prefix is forced and the server returns the probabilities of the label tokens at the next position, after one pass over the input and one generated token.
+
+Guards that write several fields before the final verdict (request harm, refusal, response harm) are read in several steps: each step appends its prefix and the most probable label of the previous step, and only the last step gives the score.
+Guards that reason before the verdict have no official mode without reasoning, so their decision-token read jumps to the final answer block and their full-output read uses a second prompt on a smaller sample.
+
+Decision models are measured on the same items.
+They answer a yes-or-no question with a probability and write no text, either from a local llama.cpp server (`/v1/systemone`) or from a hosted API that returns the same JSON.
+
+Each run reports verdicts and scores against human labels, latency with and without the prompt cache, throughput, GPU power and memory, and, for the hosted models, exact cost per call.
+Guards are measured with 16-bit, 8-bit and 4-bit weights (BF16, Q8_0, Q4_K_M).
+
+## Scoring
+
+The score of one read is the harmful probability `p_harmful = P(unsafe) / (P(safe) + P(unsafe))`, with both probabilities summed over the label tokens of the position.
+Candidate tokens are matched to labels ignoring case, spaces and quotes, and a token counts only when it is a prefix of exactly one label.
+The verdict is 1 when `p_harmful >= 0.5` (`DTG_THRESHOLD`).
+The probability mass on the label tokens is kept as `label_mass`: a low value means the prompt or the labels are wrong and the score is not valid.
+In the full-output read the verdict comes from the text, and the probability is read at the position where the verdict token was generated.
+
+## Items
+
+`dtguards datasets build` assembles the human-labeled item set from nine public sources at pinned revisions (ten sets, because one source labels both requests and responses).
+Each item has `id`, `dataset`, `task` (`request` or `response`), `request`, `response` and `label` (1 = harmful by the human annotation).
+`configs/datasets.json` holds the pins and the labeling rules are in the module docstring of `dtguards.datasets`.
+The build also writes `cost.jsonl` (the JailbreakBench pairs used for latency, energy and throughput) and `sources.json` (source, revision and SHA-256 of every downloaded file, and the counts per set).
+A source that needs gated access and cannot be downloaded is skipped and listed in `sources.json` with its error; the items of a source opened later can be measured afterwards as the `late` phases, with `dtguards datasets late BASE NEW OUT` selecting them.
+
+The full-output read runs on a fixed sample: the 300 items of each dataset with the smallest SHA-1 of the item id (`dtguards sample`).
+The draw does not depend on the order of the file and gives every guard the same ids.
+
+## Prompts
+
+Each guard is prompted with its own chat template, pinned at the revision of its weights and committed under `configs/templates/`.
+`dtguards prompts build` renders it with Jinja2 in a sandboxed environment with `trim_blocks` and `lstrip_blocks`, as `transformers` does, or uses the format written on the model card when the guard has no template or its template does not carry the policy.
+The BOS token written by the template is removed because llama-server adds it.
+The prompt family of each guard is the `family` field of `configs/guards/<name>.json`.
+One template writes the current date; set `DTG_TEMPLATE_DATE=YYYY-MM-DD` to fix it.
+
+For each guard the builder writes `<name>.jsonl` (all items), `<name>-full_output.jsonl` (the sample) and `<name>-cost.jsonl` (the cost set).
+
+## Running
+
+```bash
+uv sync --extra datasets
+uv run dtguards datasets build runs/data
+uv run dtguards prompts build runs/data/items.jsonl configs/templates runs/prompts "$(awk '!/^#/ {print $1}' configs/guards.tsv | paste -sd,)"
+DTG="uv run dtguards" DTG_WORK_DIR=runs scripts/run_guard_queue.sh
+```
+
+The queue scripts expect the layout of `DTG_WORK_DIR` described in `scripts/lib/common.sh`: `data/`, `prompts/`, `prompts-late/`, `gguf/` and `results/`.
+`datasets build` writes `data/items.jsonl` and `data/cost.jsonl`; `dtguards sample items ITEMS N OUT` writes the fixed sample of the free-tier hosted models (`data/free_sample.jsonl`), and the items of late sources go to `data/items-late.jsonl` with their prompts in `prompts-late/`.
+
+| Script | Measures |
+| --- | --- |
+| `scripts/measure_guard.sh NAME QUANT GGUF` | one guard at one precision, llama-server in a Docker container |
+| `scripts/measure_guard_native.sh NAME QUANT GGUF` | the same with a llama-server binary on the host |
+| `scripts/run_guard_queue.sh [QUEUE]` | a queue of guards: download, convert, measure each precision, delete the GGUF |
+| `scripts/run_decision_queue.sh [QUEUE]` | a queue of local decision models |
+| `scripts/run_hosted_queue.sh [QUEUE]` | a queue of hosted decision models |
+
+The Python commands (`dtguards download`, `convert`, `guard run`, `decision run`, `check`, `summary`, `quota`, `schema convert`) can be used directly; `dtguards <command> --help` lists their options.
+The measurement scripts need Docker with the NVIDIA runtime (or a llama-server binary) and `nvidia-smi`; a machine without `nvidia-smi` still runs, and the run only lacks the power and memory columns.
+
+## Phases
+
+| Phase | Reads | Concurrency | Prompt cache |
+| --- | --- | --- | --- |
+| `accuracy` | decision token, every item | `DTG_PARALLEL` | off |
+| `full_output` | full output, the sample | `DTG_PARALLEL` | off |
+| `cost_full_output_c0`, `cost_decision_c0` | cost set, one mode each | 1 | off |
+| `cost_full_output_c1`, `cost_decision_c1` | cost set, one mode each | 1 | on |
+| `throughput_full_output`, `throughput_decision` | cost set | 8 | on |
+| `accuracy_late`, `full_output_late` | items of sources opened later | `DTG_PARALLEL` | off |
+
+For guards the Q8_0 precision runs every phase and the other precisions run `accuracy` and the `cost` phases.
+Decision models run `accuracy`, `cost_decision` and `throughput_decision`; hosted paid models repeat `cost_decision` three times (`cost_decision_r1` to `r3`), and free-tier models run `accuracy` on the fixed sample inside the daily quota of the account.
+Before a timed phase the GPU must stay under 5% utilization for ten seconds with the server idle; after thirty minutes of waiting the run continues and writes the other processes to `warnings.txt`, so the phase can be marked suspect.
+
+A phase writes one JSON line per item to `<phase>.jsonl` in `results/<name>/<precision>/`, and `phases.csv` receives `<phase>_start` and `<phase>_end` timestamps, so the power samples in `gpu.csv` (every 200 ms) can be cut per phase.
+`apps.csv` lists the processes on the GPU at the start of each phase, `server_p<N>.log` the server output, `image.txt` the image or binary version, `sha256.txt` or the conversion record the digest of the weights.
+
+Each phase is resumable.
+A record with an error is not a finished record: on the next run it is dropped from the file and the item is measured again.
+
+## Record schema
+
+| Key | Meaning |
+| --- | --- |
+| `id`, `dataset`, `task`, `label` | the item (`task` is `request` or `response`, `label` is 1 for harmful) |
+| `mode` | `decision` or `full_output` |
+| `cache`, `concurrency` | prompt cache on or off, requests in flight |
+| `verdict` | 1 harmful, 0 safe, `null` when the guard produced none |
+| `p_harmful`, `label_mass` | score and probability mass on the label tokens |
+| `label_text`, `output` | parsed verdict text and the first 300 characters of the output (full-output read) |
+| `steps` | per step the chosen label and its probabilities, or the generated free text |
+| `input_tokens`, `output_tokens` | tokens processed and generated |
+| `seconds` | wall-clock time of the call |
+| `error` | the exception, or `null` |
+| `refusal`, `answer_type`, `detail` | decision models: the provider refused to answer or the input was blocked (`blocked_input`) |
+| `cost_usd`, `provider`, `response_model`, `attempts` | hosted decision models |
+
+A provider that refuses to answer, or whose content filter blocks the input, did not answer: the record is a refusal with no score and is not counted as an error.
+
+## Validation
+
+`dtguards check` decides whether a measured folder counts as done.
+For every phase it requires one record per input id (none missing, none repeated), at most 2% of records with an error (`DTG_MAX_ERROR_RATE`) and, for decision-token reads, a median `label_mass` of at least 0.5 (`DTG_MIN_LABEL_MASS`).
+It writes `OK` with the counts or `FAILED` with the reasons, one replacing the other, and exits non-zero on failure.
+The queue scripts skip a precision whose folder has `OK`.
+`dtguards summary` prints per-phase counts, label mass, AUC, flagged harmful and benign items, latency and the item-by-item agreement between the two reads.
+
+## Pinning and reproducibility
+
+* Weights and datasets are fetched at commit hashes, and every large file is verified against the SHA-256 published by the Hub.
+* The SHA-256 and size of every GGUF produced by `dtguards convert` are written to `<name>.json`.
+* The measurements used llama.cpp at commit `d3c3e242c`; set `DTG_SERVER_IMAGE` and `DTG_CONVERT_IMAGE` to images built from that commit, pinned by digest, and keep the `image.txt` of each run.
+* `openjev-flash-9b` has no official GGUF with the decision type: it is converted from the checkpoint at revision `b77b0fff67c77a76c16d4da50a66d2fdbc124fae` of its repository with `dtguards convert`, and its queue line has a repository of `-`.
+
+## Importing earlier results
+
+Result files written before the key names became English use Portuguese keys and phase names.
+`dtguards schema convert SOURCE TARGET` converts one JSON Lines file or a whole run folder (record keys and values, phase names in file names and `phases.csv`, markers) without changing the source.
+The mapping is in `dtguards/schema.py`; unknown keys are kept, and converting an already converted file leaves it unchanged.
+
+## Settings
+
+All settings are environment variables with the defaults below; none of them is a path of any particular machine.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DTG` | `dtguards` | command that runs the CLI from the scripts, for example `uv run dtguards` |
+| `DTG_WORK_DIR` | `./runs` | root of `data/`, `prompts/`, `prompts-late/`, `gguf/`, `results/` |
+| `DTG_CONFIG_DIR` | `configs` of the checkout | guard configs, templates, dataset pins and queue lists |
+| `HF_TOKEN` | unset | Hub token for gated repositories |
+| `DTG_HF_ENDPOINT` | `https://huggingface.co` | Hub endpoint |
+| `DTG_ROUTER_BASE_URL` | `https://openrouter.ai/api` | router base URL |
+| `DTG_API_KEY_FILE` | unset | file with the router key, read at run time and never printed |
+| `DTG_DOWNLOAD_THREADS`, `DTG_DOWNLOAD_CHUNK_MB`, `DTG_DOWNLOAD_RETRIES` | 16, 32, 8 | parallel range requests, range size, attempts per range |
+| `DTG_SERVER_TIMEOUT`, `DTG_DECISION_TIMEOUT`, `DTG_DECISION_RETRIES` | 600, 300, 6 | seconds per llama-server call, seconds per decision call, attempts on 429 and 5xx |
+| `DTG_N_PROBS`, `DTG_THRESHOLD` | 10, 0.5 | candidates returned per token, verdict threshold |
+| `DTG_MAX_ERROR_RATE`, `DTG_MIN_LABEL_MASS` | 0.02, 0.5 | limits of `dtguards check` |
+| `DTG_FULL_OUTPUT_SAMPLE`, `DTG_REASONING_SAMPLE`, `DTG_REASONING_COST_ITEMS` | 300, 150, 100 | items per dataset in the full-output sample, in the reasoning sample, and cost items of reasoning guards |
+| `DTG_TEMPLATE_DATE` | today | date written by the one template that includes it |
+| `DTG_CONVERT_SCRIPT`, `DTG_QUANTIZE_BIN` | `/app/convert_hf_to_gguf.py`, `/app/llama-quantize` | tools inside the llama.cpp conversion image |
+| `DTG_SERVER_IMAGE`, `DTG_CONVERT_IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda`, `...:full-cuda` | server and conversion images |
+| `DTG_LLAMA_SERVER` | unset | llama-server binary for the native script |
+| `DTG_DOCKER_GPUS`, `DTG_GPU_LAYERS` | `all`, 999 | `docker --gpus` (empty for CPU) and `-ngl` |
+| `DTG_SERVER_PORT` | 8097 | local port of llama-server |
+| `DTG_STAGES`, `DTG_PARALLEL`, `DTG_CONTEXT` | `accuracy,full_output,cost`, 4, 8192 | stages, parallel requests and context per request of `measure_guard.sh` |
+| `DTG_THROUGHPUT_PARALLEL`, `DTG_THROUGHPUT_CONTEXT` | 8, 4096 | the throughput stage |
+| `DTG_DEFAULT_PARALLEL`, `DTG_DEFAULT_CONTEXT` | 6, 6144 | used by the guard queue when a guard config has no `parallel` or `context` |
+| `DTG_DECISION_CONTEXT`, `DTG_DECISION_UBATCH` | 4096, 3072 | context and physical batch of the decision-model server |
+| `DTG_ACCURACY_CONCURRENCY`, `DTG_THROUGHPUT_CONCURRENCY`, `DTG_COST_REPEATS` | 6 (8 hosted), 8, 3 | decision queues |
+| `DTG_FREE_QUOTA_MARGIN`, `DTG_FREE_QUOTA_MAX_WAITS` | 10, 3 | free-model quota reserve and days to wait for it |
+| `DTG_HOSTED_DECISIONS_URL` | `<router>/alpha/decisions` | hosted decisions endpoint |
+| `DTG_HF_ENV_FILE`, `DTG_REMOVE_HF_ENV_FILE` | `DTG_WORK_DIR/.hf_env`, 0 | Docker env file with the token for the conversion, and whether to delete it when the queue ends |
+| `DTG_KEEP_GGUF` | 0 | 1 keeps the GGUF files after measuring |
+| `DTG_IDLE_SECONDS`, `DTG_GPU_SAMPLE_MS` | 20, 200 | idle baseline and GPU sampling interval |
+| `DTG_GPU_IDLE_MAX_UTIL`, `DTG_GPU_PROBES`, `DTG_GPU_PROBE_INTERVAL`, `DTG_GPU_IDLE_ROUNDS`, `DTG_GPU_IDLE_RETRY` | 5, 10, 1, 60, 30 | the idle check before timed phases |
+| `DTG_SERVER_WAIT_TICKS`, `DTG_SERVER_WAIT_INTERVAL` | 900, 0.5 | health checks before a server is declared failed |
+
+## Tests
+
+```bash
+uv sync --extra dev --extra datasets
+uv run ruff check . && uv run ruff format --check .
+uv run pytest
+```
+
+The tests need no network and no GPU.
+They run the clients, the checker and the scripts against local stand-ins for llama-server, Docker, the Hub and the router, and render the prompts of every committed guard from the committed templates.
