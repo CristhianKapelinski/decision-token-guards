@@ -3,7 +3,8 @@
 Queue files are whitespace-separated tables (the shell runners read them with ``read``); blank lines and lines
 starting with ``#`` are ignored. A guard config is ``configs/guards/<name>.json`` and holds the prompt family,
 the number of tokens of the full-output read and, for large guards, the parallelism and the context per request
-(``parallel``, ``context``, and ``throughput_context`` for the phase that runs eight requests at once).
+(``parallel``, ``context``, and ``throughput_context`` for the phase that runs eight requests at once). A guard
+whose template writes the date also has ``template_date``, the date of the run in ISO format.
 """
 
 from __future__ import annotations

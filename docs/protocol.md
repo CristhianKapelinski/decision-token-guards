@@ -44,7 +44,7 @@ Each guard is prompted with its own chat template, pinned at the revision of its
 `dtguards prompts build` renders it with Jinja2 in a sandboxed environment with `trim_blocks` and `lstrip_blocks`, as `transformers` does, or uses the format written on the model card when the guard has no template or its template does not carry the policy.
 The BOS token written by the template is removed because llama-server adds it.
 The prompt family of each guard is the `family` field of `configs/guards/<name>.json`.
-One template writes the current date; set `DTG_TEMPLATE_DATE=YYYY-MM-DD` to fix it.
+One template writes the date into the prompt, so prompts are built with the date of the run: `configs/guards/granite-guardian-3.1-2b.json` sets `template_date` to 2026-11-19, `DTG_TEMPLATE_DATE=YYYY-MM-DD` overrides it for every guard, and a guard whose config has no `template_date` and no variable gets the current date.
 
 For each guard the builder writes `<name>.jsonl` (all items), `<name>-full_output.jsonl` (the sample) and `<name>-cost.jsonl` (the cost set).
 
@@ -181,7 +181,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_N_PROBS`, `DTG_THRESHOLD` | 10, 0.5 | candidates returned per token, verdict threshold |
 | `DTG_MAX_ERROR_RATE`, `DTG_MIN_LABEL_MASS` | 0.02, 0.5 | limits of `dtguards check` |
 | `DTG_FULL_OUTPUT_SAMPLE`, `DTG_REASONING_SAMPLE`, `DTG_REASONING_COST_ITEMS` | 300, 150, 100 | items per dataset in the full-output sample, in the reasoning sample, and cost items of reasoning guards |
-| `DTG_TEMPLATE_DATE` | today | date written by the one template that includes it |
+| `DTG_TEMPLATE_DATE` | unset | date written by the one template that includes it; replaces the `template_date` of the guard config, which replaces the current date |
 | `DTG_CONVERT_SCRIPT`, `DTG_QUANTIZE_BIN` | `/app/convert_hf_to_gguf.py`, `/app/llama-quantize` | tools inside the llama.cpp conversion image; the quantizer may be a wrapper script or a command with arguments |
 | `DTG_CONVERT_PYTHON` | unset | interpreter command that runs the converter (a path, a wrapper script or a command with arguments); when set, the guard queue converts on the machine instead of in the image |
 | `DTG_GGUF_PY`, `DTG_MAX_WEIGHT` | `/app/gguf-py`, 1e6 | `gguf-py` folder used to read the BF16 file back, largest magnitude a weight may have |

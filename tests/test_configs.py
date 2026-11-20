@@ -33,7 +33,8 @@ def test_guard_queue_matches_configs_and_templates():
 def test_guard_configs_use_known_keys_with_valid_values():
     for guard in load_guards(CONFIGS / "guards.tsv"):
         config = load_guard_config(CONFIGS, guard.name)
-        assert set(config) <= {"name", "family", "n_predict", "parallel", "context", "throughput_context"}, guard.name
+        known = {"name", "family", "n_predict", "parallel", "context", "throughput_context", "template_date"}
+        assert set(config) <= known, guard.name
         for key in ("parallel", "context", "throughput_context"):
             assert isinstance(config.get(key, 1), int) and config.get(key, 1) > 0, (guard.name, key)
 

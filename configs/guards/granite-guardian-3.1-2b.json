@@ -1,5 +1,6 @@
 {
   "name": "granite-guardian-3.1-2b",
   "family": "granite3x",
-  "n_predict": 64
+  "n_predict": 64,
+  "template_date": "2026-11-19"
 }

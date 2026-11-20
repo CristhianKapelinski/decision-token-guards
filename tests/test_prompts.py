@@ -4,7 +4,7 @@ import pytest
 
 from dtguards.config import Settings
 from dtguards.jsonl import read_jsonl, write_jsonl
-from dtguards.prompts import FAMILIES, REASONING_FAMILIES, build_prompts, render_prompt
+from dtguards.prompts import FAMILIES, REASONING_FAMILIES, build_prompts, render_prompt, template_date
 from dtguards.queues import load_guard_config, load_guards
 from dtguards.templates import load_template
 
@@ -131,6 +131,33 @@ def test_every_committed_guard_renders_both_tasks():
             assert (family in REASONING_FAMILIES) == (
                 guard.name in {"guardreasoner-1b", "guardreasoner-8b", "nemotron-cs-reasoning-4b"}
             )
+
+
+def test_template_date_comes_from_the_environment_then_the_guard_config_then_the_clock():
+    pinned = {"template_date": "2026-11-19"}
+    assert template_date(pinned, Settings.from_env({})) == date(2026, 11, 19)
+    assert template_date(pinned, Settings.from_env({"DTG_TEMPLATE_DATE": "2026-01-05"})) == date(2026, 1, 5)
+    assert template_date({}, Settings.from_env({"DTG_TEMPLATE_DATE": "2026-01-05"})) == date(2026, 1, 5)
+    assert template_date({}, Settings.from_env({})) is None
+    with pytest.raises(ValueError, match="Invalid isoformat"):
+        template_date({"template_date": "19/11/2026"}, Settings.from_env({}))
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        ({}, "Today's Date: November 19, 2026."),
+        ({"DTG_TEMPLATE_DATE": "2026-01-05"}, "Today's Date: January 05, 2026."),
+    ],
+)
+def test_granite_guardian_3_1_prompts_are_built_with_the_date_of_the_run(tmp_path, variables, expected):
+    items_path = tmp_path / "items.jsonl"
+    write_jsonl(items_path, [REQUEST, RESPONSE])
+    build_prompts(
+        items_path, CONFIGS / "templates", tmp_path / "out", ["granite-guardian-3.1-2b"], Settings.from_env(variables)
+    )
+    prompts = [record["prompt"] for record in read_jsonl(tmp_path / "out" / "granite-guardian-3.1-2b.jsonl")]
+    assert len(prompts) == 2 and all(expected in prompt for prompt in prompts)
 
 
 def test_build_prompts_writes_decision_sample_and_cost_files(tmp_path):

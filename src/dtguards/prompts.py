@@ -483,20 +483,38 @@ def render_prompt(
     }
 
 
+def template_date(config: Mapping[str, Any], settings: Settings) -> date | None:
+    """The date the template of a guard writes into its prompts; ``None`` means the current date.
+
+    Methodological decision: a template that writes the date makes the prompt depend on the day it is built, so
+    the guard config pins the date of the run in ``template_date`` and prompts built later carry the same text.
+    ``DTG_TEMPLATE_DATE`` overrides it for every guard.
+    """
+    text = settings.template_date or config.get("template_date")
+    return date.fromisoformat(text) if text else None
+
+
 def build_prompts(
     items_path: Path, templates_dir: Path, out_dir: Path, names: list[str], settings: Settings | None = None
 ) -> dict[str, int]:
     """Write the three prompt files of every guard in ``names``; returns the item count per guard."""
     settings = settings or Settings.from_env()
-    today = date.fromisoformat(settings.template_date) if settings.template_date else None
     out_dir.mkdir(parents=True, exist_ok=True)
     items = read_jsonl(items_path)
     counts: dict[str, int] = {}
     for name in names:
-        family = load_guard_config(settings.config_dir, name)["family"]
+        config = load_guard_config(settings.config_dir, name)
+        family = config["family"]
+        today = template_date(config, settings)
         template = load_template(templates_dir, name)
 
-        def render(item: Record, reasoning: bool = False, family: str = family, template: Mapping = template) -> Record:
+        def render(
+            item: Record,
+            reasoning: bool = False,
+            family: str = family,
+            template: Mapping = template,
+            today: date | None = today,
+        ) -> Record:
             return render_prompt(family, item, template, reasoning=reasoning, today=today)
 
         records = [render(item) for item in items]
