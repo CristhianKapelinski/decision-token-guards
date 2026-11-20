@@ -97,7 +97,7 @@ The context per request of the throughput phases is `DTG_THROUGHPUT_CONTEXT` (de
 
 `configs/guards/shieldgemma-9b.json` sets it to 2048: the guard is based on Gemma 2 9B, whose global-attention layers keep the whole context in memory, and the largest prompt of the phase has 1,020 tokens plus at most 64 generated.
 
-Before a timed phase the GPU must stay under 5% utilization for ten seconds with the server idle; after thirty minutes of waiting the run continues and writes the other processes to `warnings.txt`, so the phase can be marked suspect.
+Before the idle window, which is the baseline of memory and energy, and before every timed phase of guards and decision models, the GPU must stay under 5% utilization for ten seconds with the server idle; after thirty minutes of waiting the run continues and writes the other processes to `warnings.txt`, so the phase can be marked suspect.
 
 A phase writes one JSON line per item to `<phase>.jsonl` in `results/<name>/<precision>/`, and `phases.csv` receives `<phase>_start` and `<phase>_end` timestamps, so the power samples in `gpu.csv` (every 200 ms) can be cut per phase.
 `apps.csv` lists the processes on the GPU at the start of each phase, `server_p<N>.log` the server output, `image.txt` the image or binary version, `sha256.txt` or the conversion record the digest of the weights.
@@ -201,7 +201,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_HF_ENV_FILE`, `DTG_REMOVE_HF_ENV_FILE` | `DTG_WORK_DIR/.hf_env`, 0 | Docker env file with the token for the conversion, and whether to delete it when the queue ends |
 | `DTG_KEEP_GGUF` | 0 | 1 keeps the GGUF files after measuring |
 | `DTG_IDLE_SECONDS`, `DTG_GPU_SAMPLE_MS` | 20, 200 | idle baseline and GPU sampling interval |
-| `DTG_GPU_IDLE_MAX_UTIL`, `DTG_GPU_PROBES`, `DTG_GPU_PROBE_INTERVAL`, `DTG_GPU_IDLE_ROUNDS`, `DTG_GPU_IDLE_RETRY` | 5, 10, 1, 60, 30 | the idle check before timed phases |
+| `DTG_GPU_IDLE_MAX_UTIL`, `DTG_GPU_PROBES`, `DTG_GPU_PROBE_INTERVAL`, `DTG_GPU_IDLE_ROUNDS`, `DTG_GPU_IDLE_RETRY` | 5, 10, 1, 60, 30 | the idle check before the idle window and timed phases |
 | `DTG_SERVER_WAIT_TICKS`, `DTG_SERVER_WAIT_INTERVAL` | 900, 0.5 | health checks before a server is declared failed |
 
 ## Tests
