@@ -64,12 +64,16 @@ The queue scripts expect the layout of `DTG_WORK_DIR` described in `scripts/lib/
 | --- | --- |
 | `scripts/measure_guard.sh NAME QUANT GGUF` | one guard at one precision, llama-server in a Docker container |
 | `scripts/measure_guard_native.sh NAME QUANT GGUF` | the same with a llama-server binary on the host |
-| `scripts/run_guard_queue.sh [QUEUE]` | a queue of guards: download, convert, measure each precision, delete the GGUF |
+| `scripts/run_guard_queue.sh [QUEUE]` | a queue of guards: download, convert, measure each precision, delete the GGUF; with `DTG_LLAMA_SERVER` set it measures with that binary instead of a container, and with `DTG_CONVERT_PYTHON` set it converts on the machine |
 | `scripts/run_decision_queue.sh [QUEUE]` | a queue of local decision models |
 | `scripts/run_hosted_queue.sh [QUEUE]` | a queue of hosted decision models |
 
 The Python commands (`dtguards download`, `convert`, `guard run`, `decision run`, `check`, `summary`, `quota`, `schema convert`) can be used directly; `dtguards <command> --help` lists their options.
 The measurement scripts need Docker with the NVIDIA runtime (or a llama-server binary) and `nvidia-smi`; a machine without `nvidia-smi` still runs, and the run only lacks the power and memory columns.
+
+The container and the local binary run the same phases and leave the same files in the run folder (the container run also keeps the final log of the container).
+
+On a machine where the interpreter or `nvidia-smi` cannot be started directly, `DTG_PYTHON` names the interpreter that runs `python -m dtguards` (when `DTG` is unset) and `DTG_NVIDIA_SMI` the command that reads the GPU; each can be a path or a wrapper script, and `DTG_LLAMA_SERVER` can be a wrapper script that execs the server.
 
 Every llama-server launch, in a container or as a local binary, passes `--check-tensors`, which makes the server check every tensor for invalid values while loading, so a damaged file fails to load instead of being measured.
 
@@ -164,6 +168,8 @@ All settings are environment variables with the defaults below; none of them is 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `DTG` | `dtguards` | command that runs the CLI from the scripts, for example `uv run dtguards` |
+| `DTG_PYTHON` | unset | interpreter (a path or a wrapper script) that runs `python -m dtguards` when `DTG` is unset |
+| `DTG_NVIDIA_SMI` | `nvidia-smi` | command that reads the GPU (a path or a wrapper script) |
 | `DTG_WORK_DIR` | `./runs` | root of `data/`, `prompts/`, `prompts-late/`, `gguf/`, `results/` |
 | `DTG_CONFIG_DIR` | `configs` of the checkout | guard configs, templates, dataset pins and queue lists |
 | `HF_TOKEN` | unset | Hub token for gated repositories |
@@ -180,7 +186,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_CONVERT_PYTHON` | unset | interpreter command that runs the converter (a path, a wrapper script or a command with arguments); when set, the guard queue converts on the machine instead of in the image |
 | `DTG_GGUF_PY`, `DTG_MAX_WEIGHT` | `/app/gguf-py`, 1e6 | `gguf-py` folder used to read the BF16 file back, largest magnitude a weight may have |
 | `DTG_SERVER_IMAGE`, `DTG_CONVERT_IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda`, `...:full-cuda` | server and conversion images |
-| `DTG_LLAMA_SERVER` | unset | llama-server binary for the native script |
+| `DTG_LLAMA_SERVER` | unset | llama-server binary (or a wrapper script that execs it) for the native script; the guard queue uses it instead of a container when set |
 | `DTG_DOCKER_GPUS`, `DTG_GPU_LAYERS` | `all`, 999 | `docker --gpus` (empty for CPU) and `-ngl` |
 | `DTG_SERVER_PORT` | 8097 | local port of llama-server |
 | `DTG_STAGES`, `DTG_PARALLEL`, `DTG_CONTEXT` | `accuracy,full_output,cost`, 4, 8192 | stages, parallel requests and context per request of `measure_guard.sh` |

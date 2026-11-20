@@ -90,12 +90,18 @@ def workspace(tmp_path):
         "DTG_IDLE_SECONDS": "0",
         "DTG_GPU_PROBES": "1",
         "DTG_GPU_PROBE_INTERVAL": "0",
-        "DTG_LLAMA_SERVER": str(bin_dir / "llama-server"),
         "DTG_SERVER_IMAGE": "fake-image",
         "FAKE_DOCKER_STATE": str(tmp_path / "docker-state"),
     }
-    env.pop("DTG_TEMPLATE_DATE", None)
-    return {"work": work, "configs": configs, "env": env, "tmp": tmp_path}
+    for inherited in ("DTG_TEMPLATE_DATE", "DTG_LLAMA_SERVER", "DTG_PYTHON", "DTG_NVIDIA_SMI", "DTG_CONVERT_PYTHON"):
+        env.pop(inherited, None)
+    return {
+        "work": work,
+        "configs": configs,
+        "env": env,
+        "tmp": tmp_path,
+        "llama_server": str(bin_dir / "llama-server"),
+    }
 
 
 def run_script(workspace, *command):
@@ -118,7 +124,9 @@ def test_native_script_measures_every_stage_and_checks_the_run(workspace):
     work = workspace["work"]
     write_jsonl(work / "prompts-late" / "g.jsonl", prompt_records("late", 2))
     write_jsonl(work / "prompts-late" / "g-full_output.jsonl", prompt_records("late", 2))
-    workspace["env"]["DTG_STAGES"] = "accuracy,full_output,cost,throughput"
+    workspace["env"].update(
+        DTG_STAGES="accuracy,full_output,cost,throughput", DTG_LLAMA_SERVER=workspace["llama_server"]
+    )
     result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "MODEL-DONE g Q8_0" in result.stdout
@@ -170,6 +178,101 @@ def test_native_script_starts_every_server_with_check_tensors_and_the_context_of
     ]
 
 
+def test_container_and_local_binary_leave_the_same_files_and_phases(workspace):
+    work = workspace["work"]
+    workspace["env"]["DTG_STAGES"] = "accuracy,full_output,cost,throughput"
+    folders = {}
+    for mode, script, quant in (
+        ("container", "measure_guard.sh", "Q8_0"),
+        ("local", "measure_guard_native.sh", "Q4_K_M"),
+    ):
+        if mode == "local":
+            workspace["env"]["DTG_LLAMA_SERVER"] = workspace["llama_server"]
+        result = run_script(workspace, SCRIPTS / script, "g", quant, work / "gguf" / f"g-{quant}.gguf")
+        assert result.returncode == 0, result.stdout + result.stderr
+        folders[mode] = work / "results" / "g" / quant
+    container, local = folders["container"], folders["local"]
+    # the container run also keeps the log the container held at the end; the local server writes straight to
+    # its per-phase logs, which both runs have
+    assert sorted(path.name for path in container.iterdir() if path.name != "server_final.log") == sorted(
+        path.name for path in local.iterdir() if path.name != "server_final.log"
+    )
+    phases = {
+        mode: [line.split(",")[0] for line in (folder / "phases.csv").read_text().splitlines()]
+        for mode, folder in folders.items()
+    }
+    assert phases["container"] == phases["local"]
+    assert record_counts(container) == record_counts(local)
+
+
+def test_guard_queue_measures_with_a_local_binary_and_no_container_when_one_is_configured(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    (work / "gguf" / "g-Q8_0.gguf").write_bytes(b"")
+    queue = configs / "guards.tsv"
+    queue.write_text("g\t-\t" + "0" * 40 + "\tQ8_0\n", encoding="utf-8")
+    workspace["env"]["DTG_LLAMA_SERVER"] = workspace["llama_server"]
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (work / "results" / "g" / "Q8_0" / "OK").exists() and (work / "results" / "g" / "DONE").exists()
+    assert docker_calls(workspace) == ""
+
+
+def test_the_gpu_is_read_through_the_configured_nvidia_smi(workspace):
+    work = workspace["work"]
+    log = workspace["tmp"] / "smi.log"
+    smi = make_executable(
+        workspace["tmp"] / "bin" / "smi-wrapper",
+        f'#!/bin/sh\necho "$@" >> "{log}"\ncase "$*" in\n  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "wrapped gpu, 0, 0, 0" ;;\nesac\n',
+    )
+    workspace["env"].update(
+        DTG_NVIDIA_SMI=str(smi), DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="accuracy,cost"
+    )
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "g" / "Q8_0"
+    assert (run / "gpu_info.txt").read_text(encoding="utf-8").strip() == "wrapped gpu, 0, 0, 0"
+    calls = log.read_text(encoding="utf-8")
+    for query in ("--query-gpu=name", "--query-gpu=timestamp", "--query-gpu=utilization.gpu", "--query-compute-apps"):
+        assert query in calls, query
+    assert "fake gpu" not in (run / "gpu_info.txt").read_text(encoding="utf-8")
+
+
+def test_a_missing_nvidia_smi_only_drops_the_gpu_columns(workspace):
+    work = workspace["work"]
+    workspace["env"].update(
+        DTG_NVIDIA_SMI="no-such-nvidia-smi", DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="accuracy,cost"
+    )
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "g" / "Q8_0"
+    assert "no-such-nvidia-smi not found" in (run / "warnings.txt").read_text(encoding="utf-8")
+    assert not (run / "gpu.csv").exists() and (run / "OK").exists()
+
+
+def test_the_cli_runs_through_the_configured_python_when_dtg_is_unset(workspace):
+    work = workspace["work"]
+    log = workspace["tmp"] / "python-calls.log"
+    wrapper = make_executable(
+        workspace["tmp"] / "bin" / "python-wrapper", f'#!/bin/sh\necho "$@" >> "{log}"\nexec "{sys.executable}" "$@"\n'
+    )
+    workspace["env"].pop("DTG")
+    workspace["env"].update(DTG_PYTHON=str(wrapper), DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="accuracy")
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert calls and all(call.startswith("-m dtguards ") for call in calls)
+    assert any(" guard run " in call for call in calls) and any(" check " in call for call in calls)
+
+
+def test_dtg_takes_precedence_over_dtg_python(workspace):
+    work = workspace["work"]
+    workspace["env"].update(
+        DTG_PYTHON="/no/such/python", DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="accuracy"
+    )
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_docker_script_runs_the_default_stages_and_leaves_no_container(workspace):
     work = workspace["work"]
     result = run_script(workspace, SCRIPTS / "measure_guard.sh", "g", "Q4_K_M", work / "gguf" / "g-Q4_K_M.gguf")
@@ -208,7 +311,7 @@ def test_a_server_that_never_comes_up_fails_the_measurement_with_a_reason(worksp
 def test_rerunning_a_measurement_resumes_and_measures_only_what_is_missing(workspace):
     work = workspace["work"]
     run = work / "results" / "g" / "Q8_0"
-    workspace["env"]["DTG_STAGES"] = "accuracy"
+    workspace["env"].update(DTG_STAGES="accuracy", DTG_LLAMA_SERVER=workspace["llama_server"])
     args = (SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
     assert run_script(workspace, *args).returncode == 0
     first = {r["id"]: r["seconds"] for r in read_jsonl(run / "accuracy.jsonl")}

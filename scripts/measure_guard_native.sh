@@ -5,7 +5,7 @@
 #
 # Same stages, files and measurements as measure_guard.sh; build the binary at the commit of the image used
 # elsewhere so the numbers are comparable (the version is written to image.txt).
-#   DTG_LLAMA_SERVER   path of the llama-server binary (required)
+#   DTG_LLAMA_SERVER   path of the llama-server binary, or of a wrapper script that execs it (required)
 #   DTG_GPU_LAYERS     layers offloaded to the GPU, llama-server -ngl (default: 999)
 set -u
 [ $# -eq 3 ] || { echo "usage: $0 NAME QUANT GGUF_FILE" >&2; exit 2; }

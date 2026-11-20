@@ -9,7 +9,12 @@
 #   gguf/            model files, deleted after each measurement unless DTG_KEEP_GGUF=1
 #   results/         one folder per guard and precision (results-hosted/ for the hosted decision models)
 #
-# DTG                       command that runs the CLI; may be several words, e.g. "uv run dtguards" (default: dtguards)
+# DTG                       command that runs the CLI; may be several words, e.g. "uv run dtguards" (default: dtguards,
+#                           or "$DTG_PYTHON -m dtguards" when DTG_PYTHON is set)
+# DTG_PYTHON                interpreter that runs the CLI when DTG is unset: a path or a wrapper script, for a
+#                           machine where the interpreter cannot be started directly (default: unset)
+# DTG_NVIDIA_SMI            nvidia-smi command or wrapper script, for a machine where the GPU is read some other
+#                           way (default: nvidia-smi)
 # DTG_WORK_DIR              root of the layout above (default: ./runs)
 # DTG_CONFIG_DIR            guard configs and queue lists (default: <repo>/configs)
 # DTG_SERVER_PORT           local port of llama-server (default: 8097)
@@ -27,7 +32,8 @@
 # warnings.txt, so only the energy and memory columns are missing.
 
 DTG_REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-DTG=${DTG:-dtguards}
+if [ -n "${DTG_PYTHON:-}" ]; then DTG=${DTG:-"$DTG_PYTHON -m dtguards"}; else DTG=${DTG:-dtguards}; fi
+DTG_NVIDIA_SMI=${DTG_NVIDIA_SMI:-nvidia-smi}
 DTG_WORK_DIR=${DTG_WORK_DIR:-$PWD/runs}
 mkdir -p "$DTG_WORK_DIR" && DTG_WORK_DIR=$(cd "$DTG_WORK_DIR" && pwd)  # absolute: it is bind-mounted into containers
 DTG_CONFIG_DIR=${DTG_CONFIG_DIR:-$DTG_REPO_DIR/configs}
@@ -49,7 +55,7 @@ PROMPTS_LATE_DIR=$DTG_WORK_DIR/prompts-late
 GGUF_DIR=$DTG_WORK_DIR/gguf
 RESULTS_DIR=$DTG_WORK_DIR/results
 
-if command -v nvidia-smi >/dev/null 2>&1; then HAVE_GPU=1; else HAVE_GPU=0; fi
+if command -v "$DTG_NVIDIA_SMI" >/dev/null 2>&1; then HAVE_GPU=1; else HAVE_GPU=0; fi
 
 # mark NAME: append NAME and the wall-clock time to the phase table of the current run
 mark() { echo "$1,$(date +%s.%N)" >> "$RUN_DIR/phases.csv"; }
@@ -57,16 +63,16 @@ mark() { echo "$1,$(date +%s.%N)" >> "$RUN_DIR/phases.csv"; }
 # record_apps LABEL: the processes using the GPU at the start of a phase (another process invalidates the phase)
 record_apps() {
   [ "$HAVE_GPU" = 1 ] || return 0
-  echo "$1,$(nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/apps.csv"
+  echo "$1,$("$DTG_NVIDIA_SMI" --query-compute-apps=pid,process_name,used_memory --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/apps.csv"
 }
 
 # describe_gpu: time zone and GPU facts of the run
 describe_gpu() {
   date +%z > "$RUN_DIR/tz.txt"
   if [ "$HAVE_GPU" = 1 ]; then
-    nvidia-smi --query-gpu=name,driver_version,memory.total,power.limit --format=csv,noheader > "$RUN_DIR/gpu_info.txt"
+    "$DTG_NVIDIA_SMI" --query-gpu=name,driver_version,memory.total,power.limit --format=csv,noheader > "$RUN_DIR/gpu_info.txt"
   else
-    echo "nvidia-smi not found: GPU sampling skipped" >> "$RUN_DIR/warnings.txt"
+    echo "$DTG_NVIDIA_SMI not found: GPU sampling skipped" >> "$RUN_DIR/warnings.txt"
   fi
 }
 
@@ -74,7 +80,7 @@ describe_gpu() {
 SAMPLER_PID=""
 start_gpu_sampler() {
   [ "$HAVE_GPU" = 1 ] || return 0
-  nvidia-smi --query-gpu=timestamp,memory.used,utilization.gpu,power.draw --format=csv,noheader,nounits \
+  "$DTG_NVIDIA_SMI" --query-gpu=timestamp,memory.used,utilization.gpu,power.draw --format=csv,noheader,nounits \
     -lms "$DTG_GPU_SAMPLE_MS" >> "$RUN_DIR/gpu.csv" &
   SAMPLER_PID=$!
 }
@@ -93,13 +99,13 @@ wait_gpu_idle() {
   local round probe peak
   for round in $(seq 1 "$DTG_GPU_IDLE_ROUNDS"); do
     peak=$(for probe in $(seq 1 "$DTG_GPU_PROBES"); do
-      nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
+      "$DTG_NVIDIA_SMI" --query-gpu=utilization.gpu --format=csv,noheader,nounits
       sleep "$DTG_GPU_PROBE_INTERVAL"
     done | sort -n | tail -1)
     [ "${peak:-0}" -le "$DTG_GPU_IDLE_MAX_UTIL" ] && return 0
     sleep "$DTG_GPU_IDLE_RETRY"
   done
-  echo "GPU in use by another process after $DTG_GPU_IDLE_ROUNDS checks: $(nvidia-smi --query-compute-apps=pid,process_name --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/warnings.txt"
+  echo "GPU in use by another process after $DTG_GPU_IDLE_ROUNDS checks: $("$DTG_NVIDIA_SMI" --query-compute-apps=pid,process_name --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/warnings.txt"
 }
 
 # wait_for_server URL TICKS INTERVAL ALIVE_COMMAND...: 0 once /health answers ok; 1 if the server died or timed out

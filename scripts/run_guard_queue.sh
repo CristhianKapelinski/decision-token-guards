@@ -2,7 +2,8 @@
 # Run a queue of guards on one machine, one model at a time: download the official weights and convert them to
 # GGUF (in the llama.cpp conversion image), measure each precision with measure_guard.sh and delete the GGUF
 # files. The JSON next to them keeps the SHA-256 of every file. Nothing else should use the GPU meanwhile.
-# With DTG_CONVERT_PYTHON set the conversion runs on this machine instead of in the image (see below).
+# On a machine without containers set DTG_CONVERT_PYTHON (conversion on the machine) and DTG_LLAMA_SERVER (the
+# measurements use measure_guard_native.sh), see below.
 #
 # Usage: scripts/run_guard_queue.sh [QUEUE]        (default: configs/guards.tsv)
 #
@@ -15,6 +16,8 @@
 # A precision is done when results/<guard>/<precision>/OK exists (and late/OK when the guard has late prompts);
 # done precisions are skipped, so the queue can be started again after an interruption.
 #   DTG_SERVER_IMAGE        llama.cpp server image (see measure_guard.sh)
+#   DTG_LLAMA_SERVER        llama-server binary; when set, the measurements start it directly instead of a
+#                           container (see measure_guard_native.sh)
 #   DTG_CONVERT_IMAGE       llama.cpp image with convert_hf_to_gguf.py and llama-quantize
 #                           (default: ghcr.io/ggml-org/llama.cpp:full-cuda)
 #   DTG_CONVERT_PYTHON      interpreter command that runs convert_hf_to_gguf.py; when set, the conversion runs
@@ -37,6 +40,10 @@ QUEUE=${1:-$DTG_CONFIG_DIR/guards.tsv}
 CONVERT_IMAGE=${DTG_CONVERT_IMAGE:-ghcr.io/ggml-org/llama.cpp:full-cuda}
 HF_ENV_FILE=${DTG_HF_ENV_FILE:-$DTG_WORK_DIR/.hf_env}
 SCRIPTS=$(dirname "${BASH_SOURCE[0]}")
+# the server runs in a container (measure_guard.sh), or as the llama-server binary DTG_LLAMA_SERVER names when it is
+# set (measure_guard_native.sh); the stages, phases and files are the same either way
+MEASURE=$SCRIPTS/measure_guard.sh
+[ -n "${DTG_LLAMA_SERVER:-}" ] && MEASURE=$SCRIPTS/measure_guard_native.sh
 [ -f "$QUEUE" ] || { echo "queue not found: $QUEUE" >&2; exit 2; }
 trap '[ "${DTG_REMOVE_HF_ENV_FILE:-0}" = 1 ] && rm -f "$HF_ENV_FILE"' EXIT
 mkdir -p "$RESULTS_DIR" "$GGUF_DIR"
@@ -113,7 +120,7 @@ while read -r name repo revision precisions <&3; do
     throughput_context=${throughput_context:-${DTG_THROUGHPUT_CONTEXT:-4096}}
     echo "measuring $name $quant ($stages, $parallel in parallel, context $context)"
     DTG_STAGES=$stages DTG_PARALLEL=$parallel DTG_CONTEXT=$context DTG_THROUGHPUT_CONTEXT=$throughput_context \
-      bash "$SCRIPTS/measure_guard.sh" "$name" "$quant" "$gguf" \
+      bash "$MEASURE" "$name" "$quant" "$gguf" \
       > "$RESULTS_DIR/log-$name-$quant.log" 2>&1 < /dev/null \
       || echo "FAILED measurement $name $quant: $(head -c 300 "$RESULTS_DIR/$name/$quant/FAILED" 2>/dev/null)"
     precision_done "$name" "$quant" || all_done=0
