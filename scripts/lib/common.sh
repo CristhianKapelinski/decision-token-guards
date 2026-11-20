@@ -90,8 +90,9 @@ stop_gpu_sampler() {
   return 0
 }
 
-# wait_gpu_idle: before a timed phase, with our server stopped or idle, the GPU must stay under
-# DTG_GPU_IDLE_MAX_UTIL percent for DTG_GPU_PROBES seconds (a process that only holds memory does not count).
+# wait_gpu_idle: before the idle window (the baseline of memory and energy) and before each timed phase, with our
+# server stopped or idle, the GPU must stay under DTG_GPU_IDLE_MAX_UTIL percent for DTG_GPU_PROBES seconds (a process
+# that only holds memory does not count).
 # After DTG_GPU_IDLE_ROUNDS checks it carries on and notes the other processes in warnings.txt, so the phase is
 # marked suspect in the analysis instead of the run being refused.
 wait_gpu_idle() {

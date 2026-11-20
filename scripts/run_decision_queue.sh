@@ -66,7 +66,7 @@ while read -r name repo revision precisions prefix <&3; do
     describe_gpu
     docker image inspect "$IMAGE" --format '{{.Id}} {{.Created}} {{json .RepoDigests}}' > "$RUN_DIR/image.txt"
     start_gpu_sampler
-    mark idle_start; sleep "$DTG_IDLE_SECONDS"; mark idle_end
+    wait_gpu_idle; mark idle_start; sleep "$DTG_IDLE_SECONDS"; mark idle_end
     started=1
     for index in 0 1 2; do
       phase=${PHASES[$index]} parallel=${CONCURRENCY[$index]} items=${INPUTS[$index]}
@@ -82,6 +82,9 @@ while read -r name repo revision precisions prefix <&3; do
         started=0
         break
       fi
+      # timed phases start on an idle GPU, as the guards' do; without the wait the cost phase began a second or two
+      # after the accuracy phase, with the GPU still at full load
+      [ "$phase" = accuracy ] || wait_gpu_idle
       record_apps "$phase"
       $DTG decision run --model "$name" --items "$items" --concurrency "$parallel" \
         --url "http://127.0.0.1:$DTG_SERVER_PORT/v1/systemone" --phases-file "$RUN_DIR/phases.csv" \

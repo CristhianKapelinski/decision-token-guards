@@ -67,9 +67,12 @@ def workspace(tmp_path):
         folder.mkdir(parents=True)
     make_executable(bin_dir / "docker", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_docker.py"}" "$@"\n')
     make_executable(bin_dir / "llama-server", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_llama.py"}" "$@"\n')
+    # the idle probe (utilization alone) is logged, so a test can count the waits for an idle GPU
     make_executable(
         bin_dir / "nvidia-smi",
-        '#!/bin/sh\ncase "$*" in\n  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "fake gpu, 0, 0, 0" ;;\nesac\n',
+        '#!/bin/sh\ncase "$*" in\n'
+        f'  *--query-gpu=utilization.gpu\\ *) echo probe >> "{tmp_path / "idle-probes.log"}"; echo 0 ;;\n'
+        '  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "fake gpu, 0, 0, 0" ;;\nesac\n',
     )
     (configs / "guards" / "g.json").write_text(json.dumps({"name": "g", "n_predict": 8}), encoding="utf-8")
     write_jsonl(work / "data" / "items.jsonl", item_records("d", 6))
@@ -120,6 +123,12 @@ def record_counts(folder):
     return {path.stem: len(read_jsonl(path)) for path in sorted(folder.glob("*.jsonl"))}
 
 
+def idle_probes(workspace):
+    """How many times the scripts waited for an idle GPU (one probe per wait, as DTG_GPU_PROBES is 1)."""
+    log = workspace["tmp"] / "idle-probes.log"
+    return len(log.read_text(encoding="utf-8").splitlines()) if log.exists() else 0
+
+
 def test_native_script_measures_every_stage_and_checks_the_run(workspace):
     work = workspace["work"]
     write_jsonl(work / "prompts-late" / "g.jsonl", prompt_records("late", 2))
@@ -157,6 +166,17 @@ def test_native_script_measures_every_stage_and_checks_the_run(workspace):
         assert expected in phases, expected
     assert (run / "tz.txt").exists() and (run / "image.txt").exists() and (run / "gpu_info.txt").exists()
     assert "accuracy" in (run / "apps.csv").read_text(encoding="utf-8")
+
+
+def test_guard_measurement_waits_for_an_idle_gpu_before_the_idle_window_and_each_timed_phase(workspace):
+    workspace["env"].update(
+        DTG_STAGES="accuracy,full_output,cost,throughput", DTG_LLAMA_SERVER=workspace["llama_server"]
+    )
+    work = workspace["work"]
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    # the idle window, four cost phases and two throughput phases
+    assert idle_probes(workspace) == 7
 
 
 def test_native_script_starts_every_server_with_check_tensors_and_the_context_of_each_stage(workspace):
@@ -444,6 +464,8 @@ def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):
     launches = [line for line in calls.splitlines() if line.startswith("run -d")]
     assert len(launches) == 3 and all("--check-tensors" in line for line in launches)
     assert not list((workspace["tmp"] / "docker-state").glob("*.pid"))
+    # an idle GPU before the idle window and before the cost and throughput phases, as for the guards
+    assert idle_probes(workspace) == 3
 
 
 def test_hosted_queue_runs_paid_and_free_models(workspace):

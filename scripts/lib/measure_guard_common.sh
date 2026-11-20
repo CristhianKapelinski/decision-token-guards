@@ -62,7 +62,7 @@ measure_guard() {
   start_gpu_sampler
   trap 'stop_gpu_sampler; server_stop' EXIT
 
-  mark idle_start; record_apps idle; sleep "$DTG_IDLE_SECONDS"; mark idle_end
+  wait_gpu_idle; mark idle_start; record_apps idle; sleep "$DTG_IDLE_SECONDS"; mark idle_end
   if has_stage accuracy || has_stage full_output; then
     start_server_and_wait "$PARALLEL"
     if has_stage accuracy; then
