@@ -105,6 +105,23 @@ def test_generate_step_lets_the_guard_write_free_text_before_the_next_read():
     assert result["verdict"] == 0
 
 
+def test_step_with_little_label_mass_keeps_the_candidates_outside_the_labels():
+    labels = {" harmful": "unsafe", " unharmful": "safe"}
+    server = ScriptedServer(
+        {
+            "Request:": reply(entries=[top(**{" harmful": 0.95, "\n": 0.04})]),
+            "Response:": reply(
+                entries=[top(**{" harmful": 0.02, " None": 0.8, " harmless": 0.1, "\n": 0.05, " un": 0.01})]
+            ),
+        }
+    )
+    item = multi_step_item({"prefix": "Request:", "labels": labels}, {"prefix": "\nResponse:", "labels": labels})
+    first, second = read_decision(server, item)["steps"]
+    assert "outside" not in first
+    assert second["outside"] == {" None": 0.8, " harmless": 0.1, "\n": 0.05}
+    assert second["probs"] == {" harmful": 0.02, " unharmful": 0.01}
+
+
 def test_step_without_label_mass_falls_back_to_the_first_label():
     server = ScriptedServer({"Q:": reply(entries=[top(banana=0.9)])})
     result = read_decision(server, multi_step_item({"prefix": "Q:", "labels": YES_NO}))

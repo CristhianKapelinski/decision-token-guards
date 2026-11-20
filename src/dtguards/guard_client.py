@@ -29,12 +29,21 @@ from dtguards.config import Settings
 from dtguards.jsonl import Record, read_jsonl
 from dtguards.runner import Judge, run_phase
 from dtguards.schema import CLASS_SAFE, CLASS_UNSAFE, MODE_DECISION, MODE_FULL_OUTPUT
-from dtguards.scoring import classify_token, harmful_probability, label_distribution, verdict
+from dtguards.scoring import (
+    candidates,
+    classify_token,
+    harmful_probability,
+    label_distribution,
+    label_for_token,
+    verdict,
+)
 from dtguards.transport import post_json
 
 DEFAULT_N_PREDICT = 64
 GENERATED_TEXT_LIMIT = 120
 OUTPUT_TEXT_LIMIT = 300
+DIAGNOSTIC_MASS = 0.5
+OUTSIDE_LIMIT = 3
 
 
 class CompletionServer(Protocol):
@@ -52,6 +61,20 @@ class LlamaServer:
 
     def complete(self, payload: Mapping[str, Any]) -> Record:
         return post_json(f"{self.url.rstrip('/')}/completion", payload, timeout=self.timeout)
+
+
+def outside_labels(entry: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str, float]:
+    """The most probable candidates that are not label tokens, kept when a step has little label mass so that the
+    record shows whether the guard wanted to write another label spelling or something else entirely."""
+    found = sorted(
+        (
+            (token, probability)
+            for token, probability in candidates(entry).items()
+            if label_for_token(token, labels) is None
+        ),
+        key=lambda pair: -pair[1],
+    )
+    return {token: round(probability, 6) for token, probability in found[:OUTSIDE_LIMIT]}
 
 
 def read_decision(
@@ -88,10 +111,14 @@ def read_decision(
             {"prompt": prompt, "n_predict": 1, "n_probs": n_probs, "temperature": 0, "cache_prompt": use_cache}
         )
         input_tokens += reply.get("tokens_evaluated") or 0
-        by_label, by_class = label_distribution((reply.get("completion_probabilities") or [{}])[0], step["labels"])
+        entry = (reply.get("completion_probabilities") or [{}])[0]
+        by_label, by_class = label_distribution(entry, step["labels"])
         previous = max(by_label, key=lambda label: by_label[label]) if by_label else next(iter(step["labels"]))
         prompt += previous
-        steps_read.append({"label": previous, "probs": {key: round(value, 6) for key, value in by_label.items()}})
+        step_read: Record = {"label": previous, "probs": {key: round(value, 6) for key, value in by_label.items()}}
+        if sum(by_label.values()) < DIAGNOSTIC_MASS:
+            step_read["outside"] = outside_labels(entry, step["labels"])
+        steps_read.append(step_read)
     p_harmful, mass = harmful_probability(by_class)
     return {
         "verdict": verdict(p_harmful, threshold),
