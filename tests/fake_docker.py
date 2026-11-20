@@ -40,6 +40,8 @@ def main(args: list[str]) -> int:
     command = args[0]
     if command == "image":
         print("sha256:fake 2026-01-01T00:00:00Z []")
+    elif command == "run" and "-d" not in args:
+        pass  # a one-shot container such as the conversion: only the call is recorded, in calls.log
     elif command == "run":
         name = option(args, "--name")
         port = option(args, "-p").split(":")[1]

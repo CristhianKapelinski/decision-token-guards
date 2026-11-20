@@ -123,6 +123,10 @@ The queue scripts skip a precision whose folder has `OK`.
 
 `dtguards convert NAME REPO REVISION OUT_DIR` downloads the checkpoint at the pinned revision, converts it to a BF16 GGUF, quantizes it and writes the SHA-256 and size of every file to `<NAME>.json`.
 
+`--quants` lists the types to quantize (default `Q8_0,Q4_K_M`); `--quants -` makes the 16-bit file only, for a GPU that measures just the 16-bit weights, and `--drop-bf16` deletes the BF16 file after quantizing, so the two together are refused.
+
+The guard queue passes the quantized types of each line, so a line with `BF16` alone converts without quantizing.
+
 After the conversion the BF16 file is read back with `gguf-py` and rejected when a tensor stored as F32, F16 or BF16 holds a value that is not finite or whose magnitude is above `DTG_MAX_WEIGHT`, because a flipped exponent bit turns a weight of about 0.1 into about 1e37 and every quantized file made from it would carry the damage.
 
 A rejected file is converted once more; when the second file is rejected too, the run stops with the tensors named, deletes the BF16 file and keeps the checkpoint.

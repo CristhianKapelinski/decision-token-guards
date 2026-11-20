@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from dtguards.config import Settings
-from dtguards.convert import ConvertedWeightsError, convert_model
+from dtguards.convert import ConvertedWeightsError, convert_model, parse_quants
 from dtguards.gguf_values import BadValue
 from gguf_files import write_gguf
 
@@ -91,6 +91,55 @@ def test_dropping_bf16_deletes_the_file_and_leaves_it_out_of_the_record(tmp_path
     assert set(record["files"]) == {"Q8_0", "Q4_K_M"}
     assert not (tmp_path / "guard-b-BF16.gguf").exists()
     assert (tmp_path / "guard-b-Q8_0.gguf").exists()
+
+
+def test_without_quantization_types_only_the_bf16_file_is_made_and_recorded(tmp_path):
+    tools = FakeTools()
+    record = convert_model(
+        "guard-h",
+        "org/guard",
+        "3" * 40,
+        tmp_path,
+        (),
+        settings=Settings.from_env({}),
+        downloader=tools.downloader,
+        run=tools.run,
+        read_back=tools.read_back,
+    )
+    assert len(tools.commands) == 1 and "--outfile" in tools.commands[0]
+    assert set(record["files"]) == {"BF16"}
+    assert (tmp_path / "guard-h-BF16.gguf").exists() and not list(tmp_path.glob("*Q*.gguf"))
+    assert not (tmp_path / "hf-guard-h").exists()
+
+
+def test_dropping_the_bf16_file_without_quantization_types_is_refused_before_any_download(tmp_path):
+    tools = FakeTools()
+    with pytest.raises(ValueError, match="nothing to produce"):
+        convert_model(
+            "guard-i",
+            "org/guard",
+            "4" * 40,
+            tmp_path,
+            (),
+            keep_bf16=False,
+            settings=Settings.from_env({}),
+            downloader=tools.downloader,
+            run=tools.run,
+        )
+    assert not hasattr(tools, "downloaded") and not tools.commands
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Q8_0,Q4_K_M", ("Q8_0", "Q4_K_M")),
+        (" Q8_0 , ", ("Q8_0",)),
+        ("-", ()),
+        ("", ()),
+    ],
+)
+def test_quantization_types_are_parsed_from_the_command_line_text(text, expected):
+    assert parse_quants(text) == expected
 
 
 def test_a_failing_tool_keeps_the_checkpoint_so_a_retry_can_reuse_it(tmp_path):

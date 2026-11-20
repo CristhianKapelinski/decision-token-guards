@@ -56,6 +56,14 @@ def test_failures_are_reported_in_one_line(tmp_path, capsys):
     assert capsys.readouterr().err.startswith("error: FileNotFoundError")
 
 
+def test_convert_refuses_a_run_that_would_produce_nothing(tmp_path, capsys):
+    out_dir = tmp_path / "gguf"
+    argv = ["convert", "guard", "org/guard", "a" * 40, str(out_dir), "--quants", "-", "--drop-bf16"]
+    assert main(argv) == 1
+    assert capsys.readouterr().err.startswith("error: ValueError: nothing to produce")
+    assert not out_dir.exists()
+
+
 def test_guard_run_check_and_summary_against_a_local_server(tmp_path, capsys):
     prompts, config = tmp_path / "prompts.jsonl", tmp_path / "guard.json"
     labels = {"safe": "safe", "unsafe": "unsafe"}

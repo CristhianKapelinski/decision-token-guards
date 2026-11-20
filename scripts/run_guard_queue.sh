@@ -5,7 +5,8 @@
 #
 # Usage: scripts/run_guard_queue.sh [QUEUE]        (default: configs/guards.tsv)
 #
-# QUEUE lines: name, Hub repository, pinned revision, precisions (comma separated: Q8_0,Q4_K_M,BF16). A
+# QUEUE lines: name, Hub repository, pinned revision, precisions (comma separated: Q8_0,Q4_K_M,BF16). Only the
+# quantized types of the line are produced, so a line with BF16 alone converts without quantizing. A
 # repository of - uses the GGUF files already in gguf/. The prompts of every guard must exist in
 # DTG_WORK_DIR/prompts (see `dtguards prompts build`). Stages per precision: Q8_0 runs accuracy, full_output,
 # cost and throughput; the other precisions run accuracy and cost.
@@ -60,13 +61,16 @@ while read -r name repo revision precisions <&3; do
     continue
   fi
   if [ "$repo" != "-" ] && [ "$missing_file" = 1 ]; then
+    # the quantized types of the line; BF16 is the converted file itself, and a line with only BF16 (a GPU that
+    # measures the 16-bit weights alone) converts without quantizing ("-")
+    quants=$(printf '%s\n' ${precisions//,/ } | grep -vx BF16 | paste -sd, -)
     drop_bf16=--drop-bf16
     [[ ,$precisions, == *,BF16,* ]] && drop_bf16=""
     # shellcheck disable=SC2086
     docker run --rm --name "convert-$name" --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" -e LOGNAME="$(id -un)" \
       "${env_args[@]}" -e PYTHONPATH=/repo/src -e PYTHONDONTWRITEBYTECODE=1 \
       -v "$DTG_REPO_DIR:/repo:ro" -v "$DTG_WORK_DIR:/work" --entrypoint python3 "$CONVERT_IMAGE" \
-      -m dtguards convert "$name" "$repo" "$revision" /work/gguf --quants Q8_0,Q4_K_M $drop_bf16 \
+      -m dtguards convert "$name" "$repo" "$revision" /work/gguf --quants "${quants:--}" $drop_bf16 \
       > "$GGUF_DIR/convert-$name.log" 2>&1 < /dev/null || { echo "FAILED conversion $name"; continue; }
   fi
   all_done=1

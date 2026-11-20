@@ -3,9 +3,10 @@
 Steps, in the llama.cpp conversion image (it ships ``convert_hf_to_gguf.py``, ``gguf-py`` and ``llama-quantize``):
 download the checkpoint at a pinned revision (checksums verified by :mod:`dtguards.hub`), convert it to a
 BF16 GGUF, read the file back and reject it when a weight is not finite or is above ``DTG_MAX_WEIGHT`` in
-magnitude (see :mod:`dtguards.gguf_values`), quantize it to each requested type, record the SHA-256 and size of
-every GGUF in ``<name>.json``, and delete the downloaded checkpoint. The Hugging Face token, when the repository
-is gated, comes from ``HF_TOKEN`` for the duration of the run and is not written anywhere.
+magnitude (see :mod:`dtguards.gguf_values`), quantize it to each requested type (none for a GPU that measures
+only the 16-bit weights), record the SHA-256 and size of every GGUF in ``<name>.json``, and delete the
+downloaded checkpoint. The Hugging Face token, when the repository is gated, comes from ``HF_TOKEN`` for the
+duration of the run and is not written anywhere.
 
 Methodological decision: the check sits between the conversion and the quantization because a bad conversion
 would otherwise be copied into every precision. A bad file is converted once more, since the fault comes from
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_QUANTS = ("Q8_0", "Q4_K_M")
 BF16 = "BF16"
+NO_QUANTS = "-"
 CONVERSION_ATTEMPTS = 2
 
 
@@ -46,6 +48,11 @@ class ConvertedWeightsError(RuntimeError):
             f"conversions: {listing}"
         )
         self.bad = list(bad)
+
+
+def parse_quants(text: str) -> tuple[str, ...]:
+    """The quantization types of a comma-separated list; ``-`` (or nothing) means none: the 16-bit file only."""
+    return tuple(part for part in (item.strip() for item in text.split(",")) if part and part != NO_QUANTS)
 
 
 def _weight_check(settings: Settings) -> Callable[[Path], Sequence[BadValue]]:
@@ -72,6 +79,9 @@ def convert_model(
 ) -> dict[str, Any]:
     """Produce ``<name>-BF16.gguf`` (unless ``keep_bf16`` is false) and one ``<name>-<quant>.gguf`` per quant.
 
+    An empty ``quants`` makes the 16-bit file only, for a GPU that measures just the 16-bit weights; dropping
+    the 16-bit file as well leaves nothing to produce and is a ``ValueError``.
+
     The BF16 file is read back by ``read_back`` (default: :func:`dtguards.gguf_values.find_bad_values` with the
     limits of ``settings``) and converted again once when it holds bad weights; a second failure raises
     :class:`ConvertedWeightsError`.
@@ -79,6 +89,8 @@ def convert_model(
     Returns the record also written to ``<out_dir>/<name>.json``: repository, revision, duration and, for
     each file, its name, size in bytes and SHA-256.
     """
+    if not quants and not keep_bf16:
+        raise ValueError("nothing to produce: no quantization type was requested and the BF16 file is dropped")
     settings = settings or Settings.from_env()
     check = read_back or _weight_check(settings)
     out_dir.mkdir(parents=True, exist_ok=True)

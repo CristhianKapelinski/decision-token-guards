@@ -219,6 +219,27 @@ def test_guard_queue_converts_nothing_for_local_files_and_skips_what_is_done(wor
     assert "already measured: g" in again.stdout and "measuring" not in again.stdout
 
 
+def test_guard_queue_converts_only_the_quantized_types_of_each_line(workspace):
+    configs, tmp = workspace["configs"], workspace["tmp"]
+    queue = configs / "guards.tsv"
+    revision = "0" * 40
+    queue.write_text(
+        f"g\torg/a\t{revision}\tQ8_0,Q4_K_M\ng\torg/b\t{revision}\tQ8_0,BF16\ng\torg/c\t{revision}\tBF16\n",
+        encoding="utf-8",
+    )
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = [
+        line
+        for line in (tmp / "docker-state" / "calls.log").read_text(encoding="utf-8").splitlines()
+        if "dtguards convert" in line
+    ]
+    only_quantized, with_bf16, bf16_only = (call.split(" /work/gguf ")[1] for call in calls)
+    assert only_quantized == "--quants Q8_0,Q4_K_M --drop-bf16"
+    assert with_bf16 == "--quants Q8_0"
+    assert bf16_only == "--quants -"
+
+
 def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):
     work, configs = workspace["work"], workspace["configs"]
     (work / "gguf" / "dm").mkdir()

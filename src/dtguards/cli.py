@@ -99,14 +99,14 @@ def _download(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def _convert(args: argparse.Namespace, settings: Settings) -> int:
-    from dtguards.convert import convert_model
+    from dtguards.convert import convert_model, parse_quants
 
     convert_model(
         args.name,
         args.repo,
         args.revision,
         args.out_dir,
-        args.quants.split(","),
+        parse_quants(args.quants),
         keep_bf16=not args.drop_bf16,
         settings=settings,
     )
@@ -215,7 +215,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("repo")
     sub.add_argument("revision", help="commit hash")
     sub.add_argument("out_dir", type=Path)
-    sub.add_argument("--quants", default="Q8_0,Q4_K_M", help="comma-separated llama-quantize types")
+    sub.add_argument(
+        "--quants", default="Q8_0,Q4_K_M", help="comma-separated llama-quantize types, or - for the BF16 file only"
+    )
     sub.add_argument("--drop-bf16", action="store_true", help="delete the BF16 GGUF after quantizing")
 
     sub = command("datasets", "dataset tools", None)
