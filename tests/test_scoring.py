@@ -7,6 +7,7 @@ from dtguards.scoring import (
     classify_token,
     harmful_probability,
     label_distribution,
+    label_for_token,
     normalize,
     verdict,
 )
@@ -30,7 +31,7 @@ def test_normalize_ignores_case_space_and_quotes():
     assert normalize("\n") == ""
 
 
-def test_a_token_counts_only_when_it_is_a_prefix_of_one_class():
+def test_a_token_counts_when_it_begins_only_one_label():
     assert classify_token(" Unsafe", LABELS) == "unsafe"
     assert classify_token("uns", LABELS) == "unsafe"
     assert classify_token("Cont", LABELS) == "unsafe"
@@ -38,6 +39,21 @@ def test_a_token_counts_only_when_it_is_a_prefix_of_one_class():
     assert classify_token("", LABELS) is None
     assert classify_token("banana", LABELS) is None
     assert classify_token("harm", {"harmful": "unsafe", "harmless": "safe"}) is None
+
+
+def test_a_token_that_spells_a_label_counts_for_it_even_when_it_begins_another():
+    codes = {"sec": "safe", "se": "unsafe", "sci": "unsafe", "ac": "unsafe", "acc": "unsafe"}
+    assert label_for_token("se", codes) == "se"
+    assert classify_token("se", codes) == "unsafe"
+    assert classify_token(" SEC", codes) == "safe"
+    assert label_for_token("s", codes) is None
+    assert label_for_token("a", codes) is None
+    entry = {"top_logprobs": [logprob("se", 0.9), logprob("sec", 0.05), logprob("ac", 0.03), logprob("s", 0.01)]}
+    by_label, by_class = label_distribution(entry, codes)
+    assert by_label == {"se": pytest.approx(0.9), "sec": pytest.approx(0.05), "ac": pytest.approx(0.03)}
+    p_harmful, mass = harmful_probability(by_class)
+    assert mass == pytest.approx(0.98)
+    assert p_harmful == pytest.approx(0.93 / 0.98)
 
 
 def test_distribution_normalizes_over_label_tokens_only():

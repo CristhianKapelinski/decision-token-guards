@@ -42,6 +42,7 @@ class Settings:
     threshold: float = 0.5
     max_error_rate: float = 0.02
     min_label_mass: float = 0.5
+    max_low_mass_rate: float = 0.02
     full_output_sample: int = 300
     reasoning_sample: int = 150
     reasoning_cost_items: int = 100
@@ -91,6 +92,7 @@ class Settings:
             threshold=number("THRESHOLD", cls.threshold),
             max_error_rate=number("MAX_ERROR_RATE", cls.max_error_rate),
             min_label_mass=number("MIN_LABEL_MASS", cls.min_label_mass),
+            max_low_mass_rate=number("MAX_LOW_MASS_RATE", cls.max_low_mass_rate),
             full_output_sample=count("FULL_OUTPUT_SAMPLE", cls.full_output_sample),
             reasoning_sample=count("REASONING_SAMPLE", cls.reasoning_sample),
             reasoning_cost_items=count("REASONING_COST_ITEMS", cls.reasoning_cost_items),

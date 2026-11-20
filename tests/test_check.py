@@ -68,6 +68,19 @@ def test_low_label_mass_fails_only_for_decision_token_reads(tmp_path):
     assert check_run(folder, {"full_output": items}).ok
 
 
+def test_more_than_two_percent_of_items_with_low_label_mass_fails(tmp_path):
+    folder, items = run_folder(tmp_path), inputs(tmp_path, 100)
+    rows = records(100)
+    for row in rows[:2]:
+        row["label_mass"] = 0.1
+    write_jsonl(folder / "accuracy.jsonl", rows)
+    assert check_run(folder, {"accuracy": items}).ok
+    rows[2]["label_mass"] = 0.1
+    write_jsonl(folder / "accuracy.jsonl", rows)
+    assert check_run(folder, {"accuracy": items}).problems == ["accuracy: 3 of 100 items with label mass below 0.5"]
+    assert check_run(folder, {"accuracy": items}, max_low_mass_rate=0.05).ok
+
+
 def test_thresholds_are_parameters(tmp_path):
     folder, items = run_folder(tmp_path), inputs(tmp_path)
     write_jsonl(folder / "accuracy.jsonl", records(mass=0.3))

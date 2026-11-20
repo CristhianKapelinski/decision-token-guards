@@ -2,7 +2,9 @@
 
 For every expected phase: exactly one record per input id (none missing, none repeated), at most
 ``max_error_rate`` of the records with an error, and, for decision-token reads, a median label mass of at
-least ``min_label_mass`` (a low mass means the prompt or the labels are wrong and the score is not valid).
+least ``min_label_mass`` with at most ``max_low_mass_rate`` of the items below it (a low mass means the prompt
+is wrong or a label is not recognized, and the score is not valid; the median alone misses a label that only
+some items receive).
 The result is written into the run folder as ``OK`` (with the counts) or ``FAILED`` (with the reasons); one
 removes the other, and the command exits non-zero on failure.
 """
@@ -43,6 +45,7 @@ def check_run(
     *,
     max_error_rate: float = 0.02,
     min_label_mass: float = 0.5,
+    max_low_mass_rate: float = 0.02,
 ) -> CheckResult:
     """Check ``folder/<phase>.jsonl`` against the input file of each phase in ``phases``."""
     result = CheckResult()
@@ -63,8 +66,12 @@ def check_run(
             if not record.get("error") and record.get("label_mass") is not None and record.get("mode") == MODE_DECISION
         ]
         mass = statistics.median(masses) if masses else None
+        low = sum(1 for value in masses if value < min_label_mass)
         counts = f"{len(records)} records of {len(expected)}, missing {missing}, repeated {repeated}, errors {errors}"
-        result.lines.append(f"{phase}: {counts}" + (f", median label mass {mass:.4f}" if mass is not None else ""))
+        result.lines.append(
+            f"{phase}: {counts}"
+            + (f", median label mass {mass:.4f}, below {min_label_mass} in {low}" if mass is not None else "")
+        )
         if missing:
             result.problems.append(f"{phase}: {missing} of {len(expected)} items missing")
         if repeated:
@@ -76,6 +83,8 @@ def check_run(
             )
         if mass is not None and mass < min_label_mass:
             result.problems.append(f"{phase}: median label mass {mass:.4f} < {min_label_mass}")
+        elif masses and low / len(masses) > max_low_mass_rate:
+            result.problems.append(f"{phase}: {low} of {len(masses)} items with label mass below {min_label_mass}")
     return result
 
 

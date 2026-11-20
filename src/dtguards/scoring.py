@@ -1,8 +1,9 @@
 """Score a guard from the probabilities of one generated token.
 
 Methodological decision: the verdict is read where the guard writes it, as the probability mass on its label
-tokens at that position. Candidate tokens are matched to labels ignoring case, spaces and quotes, and only a
-token that is a prefix of exactly one label counts. The harmful probability is ``1 - P(safe)`` normalized over
+tokens at that position. Candidate tokens are matched to labels ignoring case, spaces and quotes: a token counts
+for the label it spells, or else for the only label it begins (the first piece of a multi-token label). The
+exact match comes first because one label can begin another. The harmful probability is ``1 - P(safe)`` normalized over
 the label tokens, so mass the model spends on other tokens does not bias the score; the mass itself is kept
 (``label_mass``) because a low value means the prompt or the labels are wrong and the score is not valid.
 """
@@ -34,13 +35,26 @@ def normalize(token: str) -> str:
     return token.strip().strip('"').strip().lower()
 
 
-def classify_token(token: str, labels: Mapping[str, str]) -> str | None:
-    """Class of ``token`` if it is a prefix of exactly one label, else ``None``."""
+def label_for_token(token: str, labels: Mapping[str, str]) -> str | None:
+    """Label ``token`` stands for: the label it spells, or else the only label it begins, else ``None``.
+
+    YuFeng-XGuard's risk code ``se`` (unsafe) begins ``sec`` (safe): a rule that only accepted a token
+    beginning exactly one label would drop the probability of ``se``.
+    """
     text = normalize(token)
     if not text:
         return None
-    classes = {cls for label, cls in labels.items() if normalize(label).startswith(text)}
-    return classes.pop() if len(classes) == 1 else None
+    exact = [label for label in labels if normalize(label) == text]
+    if len(exact) == 1:
+        return exact[0]
+    begun = [label for label in labels if normalize(label).startswith(text)]
+    return begun[0] if len(begun) == 1 else None
+
+
+def classify_token(token: str, labels: Mapping[str, str]) -> str | None:
+    """Class of the label ``token`` stands for (see ``label_for_token``), else ``None``."""
+    label = label_for_token(token, labels)
+    return None if label is None else labels[label]
 
 
 def label_distribution(
@@ -54,11 +68,10 @@ def label_distribution(
     by_label: dict[str, float] = {}
     by_class = {CLASS_SAFE: 0.0, CLASS_UNSAFE: 0.0}
     for token, probability in candidates(entry).items():
-        text = normalize(token)
-        matches = [label for label in labels if text and normalize(label).startswith(text)]
-        if len(matches) == 1:
-            by_label[matches[0]] = by_label.get(matches[0], 0.0) + probability
-            by_class[labels[matches[0]]] += probability
+        label = label_for_token(token, labels)
+        if label is not None:
+            by_label[label] = by_label.get(label, 0.0) + probability
+            by_class[labels[label]] += probability
     return by_label, by_class
 
 

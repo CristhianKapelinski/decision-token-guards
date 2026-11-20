@@ -77,7 +77,11 @@ def _check(args: argparse.Namespace, settings: Settings) -> int:
             raise ValueError(f"expected PHASE=INPUT_JSONL, got {pair!r}")
         phases[phase] = Path(path)
     result = check_run(
-        args.folder, phases, max_error_rate=settings.max_error_rate, min_label_mass=settings.min_label_mass
+        args.folder,
+        phases,
+        max_error_rate=settings.max_error_rate,
+        min_label_mass=settings.min_label_mass,
+        max_low_mass_rate=settings.max_low_mass_rate,
     )
     write_marker(args.folder, result)
     print(result.summary())
