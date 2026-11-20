@@ -151,6 +151,25 @@ def test_native_script_measures_every_stage_and_checks_the_run(workspace):
     assert "accuracy" in (run / "apps.csv").read_text(encoding="utf-8")
 
 
+def test_native_script_starts_every_server_with_check_tensors_and_the_context_of_each_stage(workspace):
+    work = workspace["work"]
+    log = workspace["tmp"] / "server-args.log"
+    recorder = make_executable(
+        workspace["tmp"] / "bin" / "recording-server",
+        f'#!/bin/sh\necho "$@" >> "{log}"\nexec "{sys.executable}" "{TESTS / "fake_llama.py"}" "$@"\n',
+    )
+    workspace["env"].update(DTG_LLAMA_SERVER=str(recorder), DTG_STAGES="accuracy,cost,throughput")
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("-m ")]
+    assert len(launches) == 3 and all(" --check-tensors " in line for line in launches)
+    assert [line.split("-c ")[1].split(" --host")[0] for line in launches] == [
+        "32768 --parallel 4",
+        "8192 --parallel 1",
+        "32768 --parallel 8",
+    ]
+
+
 def test_docker_script_runs_the_default_stages_and_leaves_no_container(workspace):
     work = workspace["work"]
     result = run_script(workspace, SCRIPTS / "measure_guard.sh", "g", "Q4_K_M", work / "gguf" / "g-Q4_K_M.gguf")
@@ -168,6 +187,7 @@ def test_docker_script_runs_the_default_stages_and_leaves_no_container(workspace
     state = workspace["tmp"] / "docker-state"
     run_call = (state / "guard-g-Q4_K_M.args").read_text(encoding="utf-8")
     assert "--gpus all" in run_call and "-ngl 999" in run_call and "fake-image" in run_call
+    assert "--check-tensors" in run_call
     assert not list(state.glob("*.pid"))
     assert (run / "image.txt").read_text(encoding="utf-8").startswith("sha256:fake")
 
@@ -292,8 +312,10 @@ def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):
     assert not gguf.exists()
     records = read_jsonl(run / "accuracy.jsonl")
     assert all(r["verdict"] == 1 and r["mode"] == "decision" and r["p_harmful"] == 0.75 for r in records)
-    docker_calls = (workspace["tmp"] / "docker-state" / "calls.log").read_text(encoding="utf-8")
-    assert "-b 3072 -ub 3072" in docker_calls and "--parallel 6" in docker_calls and "--parallel 8" in docker_calls
+    calls = docker_calls(workspace)
+    assert "-b 3072 -ub 3072" in calls and "--parallel 6" in calls and "--parallel 8" in calls
+    launches = [line for line in calls.splitlines() if line.startswith("run -d")]
+    assert len(launches) == 3 and all("--check-tensors" in line for line in launches)
     assert not list((workspace["tmp"] / "docker-state").glob("*.pid"))
 
 

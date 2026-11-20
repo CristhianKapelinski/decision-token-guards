@@ -71,6 +71,8 @@ The queue scripts expect the layout of `DTG_WORK_DIR` described in `scripts/lib/
 The Python commands (`dtguards download`, `convert`, `guard run`, `decision run`, `check`, `summary`, `quota`, `schema convert`) can be used directly; `dtguards <command> --help` lists their options.
 The measurement scripts need Docker with the NVIDIA runtime (or a llama-server binary) and `nvidia-smi`; a machine without `nvidia-smi` still runs, and the run only lacks the power and memory columns.
 
+Every llama-server launch, in a container or as a local binary, passes `--check-tensors`, which makes the server check every tensor for invalid values while loading, so a damaged file fails to load instead of being measured.
+
 ## Phases
 
 | Phase | Reads | Concurrency | Prompt cache |

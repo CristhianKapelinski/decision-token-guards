@@ -19,7 +19,8 @@ SERVER_PID=""
 
 server_start() {
   server_stop
-  "$DTG_LLAMA_SERVER" -m "$GGUF" -ngl "${DTG_GPU_LAYERS:-999}" -c $((CONTEXT * $1)) --parallel "$1" \
+  server_args "$CONTEXT" "$1"
+  "$DTG_LLAMA_SERVER" -m "$GGUF" "${SERVER_ARGS[@]}" \
     --host 127.0.0.1 --port "$DTG_SERVER_PORT" > "$RUN_DIR/server_p$1.log" 2>&1 &
   SERVER_PID=$!
 }

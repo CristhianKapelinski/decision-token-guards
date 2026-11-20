@@ -118,6 +118,16 @@ wait_for_server() {
 # container_running NAME
 container_running() { [ -n "$(docker ps -q -f "name=^$1\$")" ]; }
 
+# server_args CONTEXT PARALLEL [EXTRA llama-server ARGS...]: the llama-server arguments every launch shares, in the
+# array SERVER_ARGS: all layers on the GPU (DTG_GPU_LAYERS), --check-tensors (the server checks every tensor for
+# invalid values while loading, so a damaged file fails to load instead of being measured), and the context for
+# all slots (CONTEXT per request times PARALLEL). The model and the address are added by the caller.
+server_args() {
+  local context=$1 parallel=$2
+  shift 2
+  SERVER_ARGS=(-ngl "${DTG_GPU_LAYERS:-999}" --check-tensors -c $((context * parallel)) --parallel "$parallel" "$@")
+}
+
 # docker_server NAME IMAGE GGUF CONTEXT PARALLEL [EXTRA llama-server ARGS...]: start llama-server in a container
 # that sees the GPU(s) named by DTG_DOCKER_GPUS (default: all; empty for CPU only) and the model read-only.
 docker_server() {
@@ -125,10 +135,11 @@ docker_server() {
   shift 5
   local gpu_args=()
   [ -n "${DTG_DOCKER_GPUS-all}" ] && gpu_args=(--gpus "${DTG_DOCKER_GPUS-all}")
+  server_args "$context" "$parallel" "$@"
   docker rm -f "$name" >/dev/null 2>&1
   docker run -d --name "$name" "${gpu_args[@]}" -p "127.0.0.1:$DTG_SERVER_PORT:8080" \
-    -v "$(dirname "$gguf"):/g:ro" "$image" -m "/g/$(basename "$gguf")" -ngl "${DTG_GPU_LAYERS:-999}" \
-    -c $((context * parallel)) --parallel "$parallel" "$@" --host 0.0.0.0 --port 8080 >/dev/null
+    -v "$(dirname "$gguf"):/g:ro" "$image" -m "/g/$(basename "$gguf")" "${SERVER_ARGS[@]}" \
+    --host 0.0.0.0 --port 8080 >/dev/null
 }
 
 # queue_rows FILE: the non-comment, non-blank lines of a queue list
