@@ -36,6 +36,13 @@ def test_environment_overrides_every_kind_of_value():
     assert settings.hf_token == "token-value"
 
 
+def test_weight_check_settings_have_defaults_and_can_be_overridden():
+    defaults = Settings.from_env({})
+    assert defaults.gguf_py == "/app/gguf-py" and defaults.max_weight == 1e6
+    custom = Settings.from_env({"DTG_GGUF_PY": "/opt/llama/gguf-py", "DTG_MAX_WEIGHT": "1000"})
+    assert custom.gguf_py == "/opt/llama/gguf-py" and custom.max_weight == 1000.0
+
+
 def test_config_dir_override_and_default_exist():
     assert Settings.from_env({"DTG_CONFIG_DIR": "/elsewhere"}).config_dir == Path("/elsewhere")
     assert Settings.from_env({}).config_dir.name == "configs"

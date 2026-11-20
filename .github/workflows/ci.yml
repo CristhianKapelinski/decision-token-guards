@@ -18,7 +18,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - name: Install
-        run: uv sync --locked --extra dev --extra datasets
+        run: uv sync --locked --extra dev --extra datasets --extra gguf
       - name: Lint
         run: |
           uv run ruff check .

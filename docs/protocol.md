@@ -119,6 +119,16 @@ It writes `OK` with the counts or `FAILED` with the reasons, one replacing the o
 The queue scripts skip a precision whose folder has `OK`.
 `dtguards summary` prints per-phase counts, label mass, AUC, flagged harmful and benign items, latency and the item-by-item agreement between the two reads.
 
+## Conversion
+
+`dtguards convert NAME REPO REVISION OUT_DIR` downloads the checkpoint at the pinned revision, converts it to a BF16 GGUF, quantizes it and writes the SHA-256 and size of every file to `<NAME>.json`.
+
+After the conversion the BF16 file is read back with `gguf-py` and rejected when a tensor stored as F32, F16 or BF16 holds a value that is not finite or whose magnitude is above `DTG_MAX_WEIGHT`, because a flipped exponent bit turns a weight of about 0.1 into about 1e37 and every quantized file made from it would carry the damage.
+
+A rejected file is converted once more; when the second file is rejected too, the run stops with the tensors named, deletes the BF16 file and keeps the checkpoint.
+
+Reading the file back needs numpy and `gguf-py`, which the conversion image has (`DTG_GGUF_PY`); outside the image install the `gguf` extra.
+
 ## Pinning and reproducibility
 
 * Weights and datasets are fetched at commit hashes, and every large file is verified against the SHA-256 published by the Hub.
@@ -152,6 +162,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_FULL_OUTPUT_SAMPLE`, `DTG_REASONING_SAMPLE`, `DTG_REASONING_COST_ITEMS` | 300, 150, 100 | items per dataset in the full-output sample, in the reasoning sample, and cost items of reasoning guards |
 | `DTG_TEMPLATE_DATE` | today | date written by the one template that includes it |
 | `DTG_CONVERT_SCRIPT`, `DTG_QUANTIZE_BIN` | `/app/convert_hf_to_gguf.py`, `/app/llama-quantize` | tools inside the llama.cpp conversion image |
+| `DTG_GGUF_PY`, `DTG_MAX_WEIGHT` | `/app/gguf-py`, 1e6 | `gguf-py` folder used to read the BF16 file back, largest magnitude a weight may have |
 | `DTG_SERVER_IMAGE`, `DTG_CONVERT_IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda`, `...:full-cuda` | server and conversion images |
 | `DTG_LLAMA_SERVER` | unset | llama-server binary for the native script |
 | `DTG_DOCKER_GPUS`, `DTG_GPU_LAYERS` | `all`, 999 | `docker --gpus` (empty for CPU) and `-ngl` |
@@ -172,10 +183,10 @@ All settings are environment variables with the defaults below; none of them is 
 ## Tests
 
 ```bash
-uv sync --extra dev --extra datasets
+uv sync --extra dev --extra datasets --extra gguf
 uv run ruff check . && uv run ruff format --check .
 uv run pytest
 ```
 
-The tests need no network and no GPU.
+The tests need no network, no GPU and no container.
 They run the clients, the checker and the scripts against local stand-ins for llama-server, Docker, the Hub and the router, and render the prompts of every committed guard from the committed templates.

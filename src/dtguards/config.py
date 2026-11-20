@@ -48,6 +48,8 @@ class Settings:
     template_date: str | None = None
     convert_script: str = "/app/convert_hf_to_gguf.py"
     quantize_bin: str = "/app/llama-quantize"
+    gguf_py: str = "/app/gguf-py"
+    max_weight: float = 1e6
 
     @property
     def hosted_decisions_url(self) -> str:
@@ -94,4 +96,6 @@ class Settings:
             template_date=env.get(PREFIX + "TEMPLATE_DATE") or None,
             convert_script=text("CONVERT_SCRIPT", cls.convert_script),
             quantize_bin=text("QUANTIZE_BIN", cls.quantize_bin),
+            gguf_py=text("GGUF_PY", cls.gguf_py),
+            max_weight=number("MAX_WEIGHT", cls.max_weight),
         )

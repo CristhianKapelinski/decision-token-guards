@@ -25,6 +25,10 @@ dependencies = [
 datasets = [
     "pyarrow>=17,<23",
 ]
+gguf = [
+    "gguf>=0.10,<1",
+    "numpy>=1.26,<3",
+]
 dev = [
     "pytest>=8,<9",
     "ruff>=0.8,<1",
