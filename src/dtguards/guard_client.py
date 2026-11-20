@@ -15,6 +15,11 @@ Two modes:
   ``P(unsafe)`` normalized over the label tokens and the verdict is ``p_harmful >= threshold``;
 * ``full_output``: the guard generates greedily up to ``n_predict`` tokens, the verdict is parsed from the
   text with the ``parse`` pattern, and the probability is read at the position of the verdict.
+
+``llama-server`` fills every sampling parameter a request leaves out from the defaults stored in the GGUF file
+(``general.sampling.*``, copied from the model's generation config), and some guard files carry a repetition
+penalty, which would make the full output something other than greedy. Every request therefore sends the neutral
+values, and every reply's ``generation_settings`` is checked against them.
 """
 
 from __future__ import annotations
@@ -23,11 +28,12 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Protocol
 
 from dtguards.config import Settings
 from dtguards.jsonl import Record, read_jsonl
-from dtguards.runner import Judge, run_phase
+from dtguards.runner import AbortRun, Judge, run_phase
 from dtguards.schema import CLASS_SAFE, CLASS_UNSAFE, MODE_DECISION, MODE_FULL_OUTPUT
 from dtguards.scoring import (
     candidates,
@@ -44,6 +50,40 @@ GENERATED_TEXT_LIMIT = 120
 OUTPUT_TEXT_LIMIT = 300
 DIAGNOSTIC_MASS = 0.5
 OUTSIDE_LIMIT = 3
+NEUTRAL_SAMPLING: Mapping[str, float] = MappingProxyType(
+    {
+        "temperature": 0.0,
+        "repeat_penalty": 1.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "dry_multiplier": 0.0,
+        "xtc_probability": 0.0,
+        "mirostat": 0,
+    }
+)
+REQUIRED_SETTINGS = ("temperature", "repeat_penalty")
+
+
+class SamplingMismatch(AbortRun):
+    """The server did not apply the neutral sampling the request asked for, so no record of the run is valid."""
+
+
+def check_sampling(reply: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The reply's ``generation_settings`` if they match :data:`NEUTRAL_SAMPLING`; raise :class:`SamplingMismatch`."""
+    settings = reply.get("generation_settings")
+    if not isinstance(settings, Mapping):
+        raise SamplingMismatch("the reply carries no generation_settings")
+    missing = [key for key in REQUIRED_SETTINGS if key not in settings]
+    if missing:
+        raise SamplingMismatch(f"generation_settings lacks {missing}")
+    wrong = {
+        key: settings[key]
+        for key, value in NEUTRAL_SAMPLING.items()
+        if key in settings and abs(float(settings[key]) - value) > 1e-9
+    }
+    if wrong:
+        raise SamplingMismatch(f"the server applied {wrong} instead of the neutral sampling")
+    return settings
 
 
 class CompletionServer(Protocol):
@@ -54,13 +94,15 @@ class CompletionServer(Protocol):
 
 @dataclass(frozen=True)
 class LlamaServer:
-    """HTTP client for one ``llama-server`` instance."""
+    """HTTP client for one ``llama-server`` instance; sends and checks the neutral sampling on every request."""
 
     url: str
     timeout: float = 600.0
 
     def complete(self, payload: Mapping[str, Any]) -> Record:
-        return post_json(f"{self.url.rstrip('/')}/completion", payload, timeout=self.timeout)
+        reply = post_json(f"{self.url.rstrip('/')}/completion", {**payload, **NEUTRAL_SAMPLING}, timeout=self.timeout)
+        check_sampling(reply)
+        return reply
 
 
 def outside_labels(entry: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str, float]:

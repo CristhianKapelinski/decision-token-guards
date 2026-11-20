@@ -4,7 +4,8 @@ Design rules shared by the guard client and the decision client:
 
 * a record with an error is not a finished record: on resume it is dropped from the file and the item is redone;
 * a worker never dies on one bad item, the exception becomes the record's ``error``;
-* warm-up calls are not recorded and their failures are only logged;
+* warm-up calls are not recorded and their failures are only logged, except :class:`AbortRun`, a failure that would
+  make every record wrong (the server not applying the requested sampling): it stops the phase before any record;
 * phase boundaries are appended to a small CSV (``<phase>_start`` and ``<phase>_end`` with a wall-clock
   timestamp) so power and utilization samples can be cut per phase.
 """
@@ -25,6 +26,10 @@ logger = logging.getLogger(__name__)
 
 Judge = Callable[[Record], Record]
 ERROR_LIMIT = 300
+
+
+class AbortRun(RuntimeError):
+    """A failure of the whole run rather than of one item; raised during the warm-up, it stops the phase."""
 
 
 def resume(path: Path) -> set[str]:
@@ -72,6 +77,8 @@ def run_phase(
     for item in pending[:warmup]:
         try:
             judge(item)
+        except AbortRun:
+            raise
         except Exception as error:
             logger.warning("warm-up failed: %s: %s", type(error).__name__, str(error)[:ERROR_LIMIT])
 

@@ -1,7 +1,9 @@
 import threading
 
+import pytest
+
 from dtguards.jsonl import read_jsonl, write_jsonl
-from dtguards.runner import resume, run_phase
+from dtguards.runner import AbortRun, resume, run_phase
 
 
 def make_items(count):
@@ -104,3 +106,14 @@ def test_warmup_is_not_recorded_and_its_failures_do_not_stop_the_run(tmp_path):
     run_phase(make_items(5), judge, out, mode="decision", concurrency=1, phase="accuracy", warmup=2)
     assert len(read_jsonl(out)) == 5
     assert len(seen) == 7
+
+
+def test_an_abort_in_the_warmup_stops_the_phase_before_any_record(tmp_path):
+    out = tmp_path / "out.jsonl"
+
+    def judge(item):
+        raise AbortRun("the server applied another sampling")
+
+    with pytest.raises(AbortRun):
+        run_phase(make_items(3), judge, out, mode="decision", concurrency=2, phase="accuracy", warmup=1)
+    assert not out.exists()

@@ -10,6 +10,8 @@ The verdict is fixed by the first token the guard writes after a known prefix, s
 * Full output: the guard generates its official output (greedy, up to `n_predict` tokens) and the verdict is parsed from the text with a pattern.
 * Decision token: the answer prefix is forced and the server returns the probabilities of the label tokens at the next position, after one pass over the input and one generated token.
 
+Every request to `llama-server` sends temperature 0 and turns the repetition, presence, frequency, DRY and XTC samplers off. The server fills any sampling parameter a request leaves out from the defaults stored in the GGUF file (`general.sampling.*`, copied from the model's generation config), and some guard files carry a repetition penalty, which would make the full output something other than greedy. The client checks the `generation_settings` of every reply and stops the phase during the warm-up if the server applied anything else.
+
 Guards that write several fields before the final verdict (request harm, refusal, response harm) are read in several steps: each step appends its prefix and the most probable label of the previous step, and only the last step gives the score.
 Guards that reason before the verdict have no official mode without reasoning, so their decision-token read jumps to the final answer block and their full-output read uses a second prompt on a smaller sample.
 

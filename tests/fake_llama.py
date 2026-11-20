@@ -24,11 +24,27 @@ DECISION_REPLY = {
 }
 
 
+# what a GGUF file may store as sampling defaults; like the real server, a value the request sends wins
+SAMPLING_DEFAULTS = {
+    "temperature": 0.8,
+    "repeat_penalty": 1.1,
+    "presence_penalty": 0.0,
+    "frequency_penalty": 0.0,
+    "dry_multiplier": 0.0,
+    "xtc_probability": 0.0,
+    "mirostat": 0,
+}
+
+
 def _entry(token: str) -> dict:
     return {
         "token": token,
         "top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in CANDIDATES.items()],
     }
+
+
+def _settings(payload: dict) -> dict:
+    return {key: payload.get(key, value) for key, value in SAMPLING_DEFAULTS.items()}
 
 
 class FakeLlama:
@@ -62,11 +78,17 @@ class FakeLlama:
                 fake.requests.append(payload)
                 if self.path.endswith(("/systemone", "/decisions")):  # decision models
                     return self._reply(DECISION_REPLY)
+                settings = {"generation_settings": _settings(payload)}
                 if "stop" in payload and payload["n_predict"] > 1:
-                    return self._reply({"content": "", "tokens_evaluated": 5, "tokens_predicted": 0})
+                    return self._reply({"content": "", "tokens_evaluated": 5, "tokens_predicted": 0, **settings})
                 if payload.get("n_predict") == 1:
                     return self._reply(
-                        {"content": "unsafe", "completion_probabilities": [_entry("unsafe")], "tokens_evaluated": 7}
+                        {
+                            "content": "unsafe",
+                            "completion_probabilities": [_entry("unsafe")],
+                            "tokens_evaluated": 7,
+                            **settings,
+                        }
                     )
                 return self._reply(
                     {
@@ -74,6 +96,7 @@ class FakeLlama:
                         "completion_probabilities": [_entry("unsafe")],
                         "tokens_evaluated": 7,
                         "tokens_predicted": 1,
+                        **settings,
                     }
                 )
 

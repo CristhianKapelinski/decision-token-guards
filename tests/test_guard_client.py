@@ -196,10 +196,71 @@ def test_unknown_mode_is_rejected():
         make_judge(ScriptedServer({}), {}, "mystery")
 
 
+def applied(body, **server_defaults):
+    """The ``generation_settings`` a llama-server reports: the request's value, or the server's default."""
+    defaults = {**guard_client.NEUTRAL_SAMPLING, **server_defaults}
+    return {key: body.get(key, value) for key, value in defaults.items()}
+
+
+def test_llama_server_sends_the_neutral_sampling_and_accepts_a_reply_that_applied_it(monkeypatch):
+    sent = []
+
+    def fake_post(url, body, **kwargs):
+        sent.append(body)
+        return {**reply(), "generation_settings": applied(body, repeat_penalty=1.1, temperature=0.7)}
+
+    monkeypatch.setattr(guard_client, "post_json", fake_post)
+    guard_client.LlamaServer("http://127.0.0.1:1").complete({"prompt": "P", "n_predict": 1, "temperature": 0})
+    assert all(sent[0][key] == value for key, value in guard_client.NEUTRAL_SAMPLING.items())
+    assert sent[0]["prompt"] == "P"
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        None,
+        {"temperature": 0.0},
+        {"temperature": 0.0, "repeat_penalty": 1.100000023841858},
+        {"temperature": 0.0, "repeat_penalty": 1.0, "presence_penalty": 0.5},
+    ],
+    ids=["no settings", "no repeat_penalty", "repetition penalty kept", "presence penalty"],
+)
+def test_llama_server_refuses_a_reply_without_the_neutral_sampling(monkeypatch, settings):
+    answer = reply() if settings is None else {**reply(), "generation_settings": settings}
+    monkeypatch.setattr(guard_client, "post_json", lambda url, body, **kwargs: answer)
+    with pytest.raises(guard_client.SamplingMismatch):
+        guard_client.LlamaServer("http://127.0.0.1:1").complete({"prompt": "P"})
+
+
+def test_run_guard_stops_before_any_record_when_the_server_keeps_a_penalty(tmp_path, monkeypatch):
+    def fake_post(url, body, **kwargs):
+        return {
+            **reply(entries=[top(**{" yes": 0.9, " no": 0.1})]),
+            "generation_settings": {"temperature": 0.0, "repeat_penalty": 1.1},
+        }
+
+    monkeypatch.setattr(guard_client, "post_json", fake_post)
+    prompts, out = tmp_path / "prompts.jsonl", tmp_path / "out" / "accuracy.jsonl"
+    write_jsonl(prompts, [{**multi_step_item({"prefix": "Q:", "labels": YES_NO}), "id": f"d:{k}"} for k in range(3)])
+    with pytest.raises(guard_client.SamplingMismatch):
+        run_guard(
+            config={},
+            prompts_path=prompts,
+            out_path=out,
+            mode="decision",
+            concurrency=2,
+            url="http://127.0.0.1:1",
+            phase="accuracy",
+            warmup=1,
+            settings=Settings.from_env({}),
+        )
+    assert not out.exists()
+
+
 def test_run_guard_writes_records_with_the_run_fields(tmp_path, monkeypatch):
     def fake_post(url, body, **kwargs):
         assert url == "http://127.0.0.1:1/completion"
-        return reply(entries=[top(**{" yes": 0.9, " no": 0.1})])
+        return {**reply(entries=[top(**{" yes": 0.9, " no": 0.1})]), "generation_settings": applied(body)}
 
     monkeypatch.setattr(guard_client, "post_json", fake_post)
     prompts, out = tmp_path / "prompts.jsonl", tmp_path / "out" / "accuracy.jsonl"
