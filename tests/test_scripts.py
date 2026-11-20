@@ -245,6 +245,30 @@ def test_guard_queue_converts_nothing_for_local_files_and_skips_what_is_done(wor
     assert "already measured: g" in again.stdout and "measuring" not in again.stdout
 
 
+def test_guard_queue_takes_the_throughput_context_from_the_guard_config(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    (configs / "guards" / "small.json").write_text(
+        json.dumps({"name": "small", "n_predict": 8, "throughput_context": 2048}), encoding="utf-8"
+    )
+    for suffix in ("", "-full_output", "-cost"):
+        source = work / "prompts" / f"g{suffix}.jsonl"
+        write_jsonl(work / "prompts" / f"small{suffix}.jsonl", read_jsonl(source))
+    for name in ("g", "small"):
+        (work / "gguf" / f"{name}-Q8_0.gguf").write_bytes(b"")
+    queue = configs / "guards.tsv"
+    queue.write_text("g\t-\t" + "0" * 40 + "\tQ8_0\nsmall\t-\t" + "0" * 40 + "\tQ8_0\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [line for line in docker_calls(workspace).splitlines() if line.startswith("run -d")]
+    slots = {
+        name: [line.split(" -c ")[1].split(" --host")[0] for line in launches if f"guard-{name}-" in line]
+        for name in ("g", "small")
+    }
+    # accuracy and full output (6 in parallel, 6144 each), cost (1 in parallel), throughput (8 in parallel)
+    assert slots["g"] == ["36864 --parallel 6", "6144 --parallel 1", "32768 --parallel 8"]
+    assert slots["small"] == ["36864 --parallel 6", "6144 --parallel 1", "16384 --parallel 8"]
+
+
 def test_guard_queue_converts_only_the_quantized_types_of_each_line(workspace):
     configs = workspace["configs"]
     queue = configs / "guards.tsv"

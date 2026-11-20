@@ -3,5 +3,6 @@
   "family": "shieldgemma",
   "n_predict": 64,
   "parallel": 2,
-  "context": 8192
+  "context": 8192,
+  "throughput_context": 2048
 }

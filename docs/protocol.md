@@ -86,6 +86,11 @@ Every llama-server launch, in a container or as a local binary, passes `--check-
 
 For guards the Q8_0 precision runs every phase and the other precisions run `accuracy` and the `cost` phases.
 Decision models run `accuracy`, `cost_decision` and `throughput_decision`; hosted paid models repeat `cost_decision` three times (`cost_decision_r1` to `r3`), and free-tier models run `accuracy` on the fixed sample inside the daily quota of the account.
+
+The context per request of the throughput phases is `DTG_THROUGHPUT_CONTEXT` (default 4096), and the guard queue takes `throughput_context` from the guard config when it has one.
+
+`configs/guards/shieldgemma-9b.json` sets it to 2048: the guard is based on Gemma 2 9B, whose global-attention layers keep the whole context in memory, and the largest prompt of the phase has 1,020 tokens plus at most 64 generated.
+
 Before a timed phase the GPU must stay under 5% utilization for ten seconds with the server idle; after thirty minutes of waiting the run continues and writes the other processes to `warnings.txt`, so the phase can be marked suspect.
 
 A phase writes one JSON line per item to `<phase>.jsonl` in `results/<name>/<precision>/`, and `phases.csv` receives `<phase>_start` and `<phase>_end` timestamps, so the power samples in `gpu.csv` (every 200 ms) can be cut per phase.
@@ -179,7 +184,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_DOCKER_GPUS`, `DTG_GPU_LAYERS` | `all`, 999 | `docker --gpus` (empty for CPU) and `-ngl` |
 | `DTG_SERVER_PORT` | 8097 | local port of llama-server |
 | `DTG_STAGES`, `DTG_PARALLEL`, `DTG_CONTEXT` | `accuracy,full_output,cost`, 4, 8192 | stages, parallel requests and context per request of `measure_guard.sh` |
-| `DTG_THROUGHPUT_PARALLEL`, `DTG_THROUGHPUT_CONTEXT` | 8, 4096 | the throughput stage |
+| `DTG_THROUGHPUT_PARALLEL`, `DTG_THROUGHPUT_CONTEXT` | 8, 4096 | requests in parallel and context per request of the throughput stage; the guard queue uses the `throughput_context` of the guard config instead of `DTG_THROUGHPUT_CONTEXT` when it has one |
 | `DTG_DEFAULT_PARALLEL`, `DTG_DEFAULT_CONTEXT` | 6, 6144 | used by the guard queue when a guard config has no `parallel` or `context` |
 | `DTG_DECISION_CONTEXT`, `DTG_DECISION_UBATCH` | 4096, 3072 | context and physical batch of the decision-model server |
 | `DTG_ACCURACY_CONCURRENCY`, `DTG_THROUGHPUT_CONCURRENCY`, `DTG_COST_REPEATS` | 6 (8 hosted), 8, 3 | decision queues |

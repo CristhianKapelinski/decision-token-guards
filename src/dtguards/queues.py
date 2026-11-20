@@ -2,7 +2,8 @@
 
 Queue files are whitespace-separated tables (the shell runners read them with ``read``); blank lines and lines
 starting with ``#`` are ignored. A guard config is ``configs/guards/<name>.json`` and holds the prompt family,
-the number of tokens of the full-output read and, for large guards, the parallelism and context per request.
+the number of tokens of the full-output read and, for large guards, the parallelism and the context per request
+(``parallel``, ``context``, and ``throughput_context`` for the phase that runs eight requests at once).
 """
 
 from __future__ import annotations

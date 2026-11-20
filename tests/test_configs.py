@@ -30,6 +30,21 @@ def test_guard_queue_matches_configs_and_templates():
     assert {p.stem for p in (CONFIGS / "templates").glob("*.json")} == {g.name for g in guards}
 
 
+def test_guard_configs_use_known_keys_with_valid_values():
+    for guard in load_guards(CONFIGS / "guards.tsv"):
+        config = load_guard_config(CONFIGS, guard.name)
+        assert set(config) <= {"name", "family", "n_predict", "parallel", "context", "throughput_context"}, guard.name
+        for key in ("parallel", "context", "throughput_context"):
+            assert isinstance(config.get(key, 1), int) and config.get(key, 1) > 0, (guard.name, key)
+
+
+def test_shieldgemma_9b_runs_the_throughput_phase_with_the_context_its_global_attention_can_hold():
+    # Gemma 2 keeps the whole context in its global-attention layers; the largest prompt of that phase has
+    # 1,020 tokens and the guard generates at most n_predict more
+    config = load_guard_config(CONFIGS, "shieldgemma-9b")
+    assert config["throughput_context"] == 2048 >= 1020 + config["n_predict"]
+
+
 def test_decision_queues():
     local = load_local_decision(CONFIGS / "decision_local.tsv")
     assert len(local) == 20

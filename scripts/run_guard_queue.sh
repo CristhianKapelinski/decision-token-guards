@@ -26,6 +26,8 @@
 #                           used when it exists); DTG_REMOVE_HF_ENV_FILE=1 deletes it when the queue ends
 #   DTG_DEFAULT_PARALLEL    requests in parallel when a guard config has no "parallel" (default: 6)
 #   DTG_DEFAULT_CONTEXT     context per request when a guard config has no "context" (default: 6144)
+#   DTG_THROUGHPUT_CONTEXT  context per request in the throughput stage (8 requests in parallel) when a guard
+#                           config has no "throughput_context" (default: 4096)
 #   DTG_FULL_OUTPUT_SAMPLE  items per dataset in the full-output sample (default: 300)
 #   DTG_KEEP_GGUF           1 keeps the GGUF files after the measurement (default: 0)
 set -u
@@ -101,13 +103,17 @@ while read -r name repo revision precisions <&3; do
     [ -f "$gguf" ] || { echo "MISSING $gguf"; all_done=0; continue; }
     stages=accuracy,cost
     [ "$quant" = Q8_0 ] && stages=accuracy,full_output,cost,throughput
-    # requests in parallel and context per request: from the guard config, else the defaults
+    # requests in parallel and context per request (in the throughput stage too): from the guard config, else
+    # the defaults
     parallel=$(json_number "$DTG_CONFIG_DIR/guards/$name.json" parallel)
     context=$(json_number "$DTG_CONFIG_DIR/guards/$name.json" context)
+    throughput_context=$(json_number "$DTG_CONFIG_DIR/guards/$name.json" throughput_context)
     parallel=${parallel:-${DTG_DEFAULT_PARALLEL:-6}}
     context=${context:-${DTG_DEFAULT_CONTEXT:-6144}}
+    throughput_context=${throughput_context:-${DTG_THROUGHPUT_CONTEXT:-4096}}
     echo "measuring $name $quant ($stages, $parallel in parallel, context $context)"
-    DTG_STAGES=$stages DTG_PARALLEL=$parallel DTG_CONTEXT=$context bash "$SCRIPTS/measure_guard.sh" "$name" "$quant" "$gguf" \
+    DTG_STAGES=$stages DTG_PARALLEL=$parallel DTG_CONTEXT=$context DTG_THROUGHPUT_CONTEXT=$throughput_context \
+      bash "$SCRIPTS/measure_guard.sh" "$name" "$quant" "$gguf" \
       > "$RESULTS_DIR/log-$name-$quant.log" 2>&1 < /dev/null \
       || echo "FAILED measurement $name $quant: $(head -c 300 "$RESULTS_DIR/$name/$quant/FAILED" 2>/dev/null)"
     precision_done "$name" "$quant" || all_done=0

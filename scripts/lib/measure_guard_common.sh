@@ -11,7 +11,8 @@
 # Per-run settings:
 #   DTG_PARALLEL             requests in parallel for accuracy and full_output (default: 4)
 #   DTG_CONTEXT              context per request in tokens (default: 8192)
-#   DTG_THROUGHPUT_CONTEXT   context per request in the throughput stage (default: 4096)
+#   DTG_THROUGHPUT_CONTEXT   context per request in the throughput stage (default: 4096; run_guard_queue.sh takes
+#                            the "throughput_context" of the guard config when it has one)
 #   DTG_THROUGHPUT_PARALLEL  requests in parallel in the throughput stage (default: 8)
 # Output goes to results/<guard>/<precision>/: one <phase>.jsonl per phase, phases.csv, gpu.csv (nvidia-smi
 # every DTG_GPU_SAMPLE_MS), apps.csv (processes on the GPU at the start of each phase; another process
