@@ -81,6 +81,38 @@ def test_more_than_two_percent_of_items_with_low_label_mass_fails(tmp_path):
     assert check_run(folder, {"accuracy": items}, max_low_mass_rate=0.05).ok
 
 
+def low_mass_rows(count, low):
+    rows = records(count)
+    for row in rows[:low]:
+        row["label_mass"] = 0.1
+    return rows
+
+
+def test_justification_raises_the_low_mass_limit_up_to_its_ceiling(tmp_path):
+    folder, items = run_folder(tmp_path), inputs(tmp_path, 100)
+    write_jsonl(folder / "accuracy.jsonl", low_mass_rows(100, 3))
+    assert not check_run(folder, {"accuracy": items}).ok
+    (folder / "LOW_MASS_JUSTIFIED").write_text("the guard answers some requests instead of judging them\n")
+    result = check_run(folder, {"accuracy": items})
+    assert result.ok
+    marker = write_marker(folder, result).read_text()
+    assert "accepted up to 5% of the items by the justification: the guard answers some requests" in marker
+    write_jsonl(folder / "accuracy.jsonl", low_mass_rows(100, 8))
+    assert check_run(folder, {"accuracy": items}).problems == [
+        "accuracy: 8 of 100 items with label mass below 0.5 (above the ceiling even with the justification)"
+    ]
+
+
+def test_justification_in_a_parent_folder_covers_its_formats_and_extra_items(tmp_path):
+    items = inputs(tmp_path, 100)
+    extra = tmp_path / "model" / "Q8_0" / "extra"
+    extra.mkdir(parents=True)
+    write_jsonl(extra / "accuracy.jsonl", low_mass_rows(100, 3))
+    assert not check_run(extra, {"accuracy": items}).ok
+    (tmp_path / "model" / "LOW_MASS_JUSTIFIED").write_text("checked by hand\n")
+    assert check_run(extra, {"accuracy": items}).ok
+
+
 def test_thresholds_are_parameters(tmp_path):
     folder, items = run_folder(tmp_path), inputs(tmp_path)
     write_jsonl(folder / "accuracy.jsonl", records(mass=0.3))

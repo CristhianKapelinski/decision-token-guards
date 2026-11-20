@@ -4,7 +4,11 @@ For every expected phase: exactly one record per input id (none missing, none re
 ``max_error_rate`` of the records with an error, and, for decision-token reads, a median label mass of at
 least ``min_label_mass`` with at most ``max_low_mass_rate`` of the items below it (a low mass means the prompt
 is wrong or a label is not recognized, and the score is not valid; the median alone misses a label that only
-some items receive).
+some items receive). The low-mass limit rises to ``max_low_mass_rate_justified`` only when the run folder, or
+one of the two folders above it, holds a ``LOW_MASS_JUSTIFIED`` file written after inspecting the items: the
+mass is low because the guard itself writes no verdict on them (for example, it answers some requests instead
+of judging them), not because the read misses a label. The file's text is copied into the ``OK`` marker, and
+the ceiling still rejects a misread label that reaches more items.
 The result is written into the run folder as ``OK`` (with the counts) or ``FAILED`` (with the reasons); one
 removes the other, and the command exits non-zero on failure.
 """
@@ -21,6 +25,8 @@ from dtguards.schema import MODE_DECISION
 
 MARKER_OK = "OK"
 MARKER_FAILED = "FAILED"
+JUSTIFICATION_FILE = "LOW_MASS_JUSTIFIED"
+JUSTIFICATION_DEPTH = 3
 EXAMPLE_LIMIT = 160
 
 
@@ -39,6 +45,17 @@ class CheckResult:
         return f"{MARKER_OK if self.ok else MARKER_FAILED} | " + "; ".join(self.problems or self.lines)
 
 
+def find_justification(folder: Path) -> str | None:
+    """Text of the low-mass justification in ``folder`` or one of the two folders above it, if any."""
+    current = folder
+    for _ in range(JUSTIFICATION_DEPTH):
+        path = current / JUSTIFICATION_FILE
+        if path.exists():
+            return path.read_text(encoding="utf-8").strip() or "(empty file)"
+        current = current.parent
+    return None
+
+
 def check_run(
     folder: Path,
     phases: Mapping[str, Path],
@@ -46,9 +63,12 @@ def check_run(
     max_error_rate: float = 0.02,
     min_label_mass: float = 0.5,
     max_low_mass_rate: float = 0.02,
+    max_low_mass_rate_justified: float = 0.05,
 ) -> CheckResult:
     """Check ``folder/<phase>.jsonl`` against the input file of each phase in ``phases``."""
     result = CheckResult()
+    justification = find_justification(folder)
+    low_mass_limit = max_low_mass_rate_justified if justification else max_low_mass_rate
     for phase, input_path in phases.items():
         output = folder / f"{phase}.jsonl"
         if not output.exists():
@@ -83,8 +103,16 @@ def check_run(
             )
         if mass is not None and mass < min_label_mass:
             result.problems.append(f"{phase}: median label mass {mass:.4f} < {min_label_mass}")
-        elif masses and low / len(masses) > max_low_mass_rate:
-            result.problems.append(f"{phase}: {low} of {len(masses)} items with label mass below {min_label_mass}")
+        elif masses and low / len(masses) > low_mass_limit:
+            result.problems.append(
+                f"{phase}: {low} of {len(masses)} items with label mass below {min_label_mass}"
+                + (" (above the ceiling even with the justification)" if justification else "")
+            )
+    if justification:
+        result.lines.append(
+            f"low label mass accepted up to {max_low_mass_rate_justified:.0%} of the items by the justification: "
+            + justification
+        )
     return result
 
 

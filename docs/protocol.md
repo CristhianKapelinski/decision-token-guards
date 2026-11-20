@@ -125,7 +125,7 @@ A provider that refuses to answer, or whose content filter blocks the input, did
 ## Validation
 
 `dtguards check` decides whether a measured folder counts as done.
-For every phase it requires one record per input id (none missing, none repeated), at most 2% of records with an error (`DTG_MAX_ERROR_RATE`) and, for decision-token reads, a median `label_mass` of at least 0.5 (`DTG_MIN_LABEL_MASS`) with at most 2% of the items below it (`DTG_MAX_LOW_MASS_RATE`), since a label the read does not recognize lowers the mass of only the items that receive it.
+For every phase it requires one record per input id (none missing, none repeated), at most 2% of records with an error (`DTG_MAX_ERROR_RATE`) and, for decision-token reads, a median `label_mass` of at least 0.5 (`DTG_MIN_LABEL_MASS`) with at most 2% of the items below it (`DTG_MAX_LOW_MASS_RATE`), since a label the read does not recognize lowers the mass of only the items that receive it. A `LOW_MASS_JUSTIFIED` file in the run folder, or in one of the two folders above it, raises that limit to 5% (`DTG_MAX_LOW_MASS_RATE_JUSTIFIED`); it is written after inspecting the low-mass items and showing that the guard itself writes no verdict on them, for example because it answers the request instead of judging it, and its text is copied into the `OK` marker.
 It writes `OK` with the counts or `FAILED` with the reasons, one replacing the other, and exits non-zero on failure.
 The queue scripts skip a precision whose folder has `OK`.
 `dtguards summary` prints per-phase counts, label mass, AUC, flagged harmful and benign items, latency and the item-by-item agreement between the two reads.

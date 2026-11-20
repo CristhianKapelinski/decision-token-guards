@@ -82,6 +82,7 @@ def _check(args: argparse.Namespace, settings: Settings) -> int:
         max_error_rate=settings.max_error_rate,
         min_label_mass=settings.min_label_mass,
         max_low_mass_rate=settings.max_low_mass_rate,
+        max_low_mass_rate_justified=settings.max_low_mass_rate_justified,
     )
     write_marker(args.folder, result)
     print(result.summary())
