@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -34,8 +35,8 @@ class FakeTools:
             target = command[command.index("--outfile") + 1]
             payload = b"bf16-gguf"
         else:
-            target = command[2]
-            payload = f"{command[3]}-gguf".encode()
+            target = command[-2]
+            payload = f"{command[-1]}-gguf".encode()
         Path(target).write_bytes(payload)
 
     def read_back(self, path):
@@ -73,6 +74,47 @@ def test_conversion_records_digests_and_removes_the_checkpoint(tmp_path):
     assert json.loads((tmp_path / "guard-a.json").read_text(encoding="utf-8")) == record
     assert (tmp_path / "guard-a-BF16.gguf").exists()
     assert tools.checked == [tmp_path / "guard-a-BF16.gguf"]
+
+
+def test_converter_and_quantizer_can_be_wrapper_commands_with_arguments(tmp_path):
+    tools = FakeTools()
+    settings = Settings.from_env(
+        {
+            "DTG_CONVERT_PYTHON": "/opt/wrap/python.sh -u",
+            "DTG_CONVERT_SCRIPT": "/tool/convert.py",
+            "DTG_QUANTIZE_BIN": "'/opt/with space/quantize.sh' --threads 2",
+        }
+    )
+    convert_model(
+        "guard-j",
+        "org/guard",
+        "5" * 40,
+        tmp_path,
+        ["Q8_0"],
+        settings=settings,
+        downloader=tools.downloader,
+        run=tools.run,
+        read_back=tools.read_back,
+    )
+    convert_command, quantize_command = tools.commands
+    assert convert_command[:3] == ["/opt/wrap/python.sh", "-u", "/tool/convert.py"]
+    assert quantize_command[:3] == ["/opt/with space/quantize.sh", "--threads", "2"]
+
+
+def test_the_running_interpreter_converts_when_none_is_configured(tmp_path):
+    tools = FakeTools()
+    convert_model(
+        "guard-k",
+        "org/guard",
+        "6" * 40,
+        tmp_path,
+        (),
+        settings=Settings.from_env({}),
+        downloader=tools.downloader,
+        run=tools.run,
+        read_back=tools.read_back,
+    )
+    assert tools.commands[0][0] == sys.executable
 
 
 def test_dropping_bf16_deletes_the_file_and_leaves_it_out_of_the_record(tmp_path):

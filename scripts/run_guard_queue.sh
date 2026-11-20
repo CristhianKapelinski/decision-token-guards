@@ -2,6 +2,7 @@
 # Run a queue of guards on one machine, one model at a time: download the official weights and convert them to
 # GGUF (in the llama.cpp conversion image), measure each precision with measure_guard.sh and delete the GGUF
 # files. The JSON next to them keeps the SHA-256 of every file. Nothing else should use the GPU meanwhile.
+# With DTG_CONVERT_PYTHON set the conversion runs on this machine instead of in the image (see below).
 #
 # Usage: scripts/run_guard_queue.sh [QUEUE]        (default: configs/guards.tsv)
 #
@@ -16,6 +17,11 @@
 #   DTG_SERVER_IMAGE        llama.cpp server image (see measure_guard.sh)
 #   DTG_CONVERT_IMAGE       llama.cpp image with convert_hf_to_gguf.py and llama-quantize
 #                           (default: ghcr.io/ggml-org/llama.cpp:full-cuda)
+#   DTG_CONVERT_PYTHON      interpreter command that runs convert_hf_to_gguf.py; when set, the conversion runs
+#                           on this machine with $DTG convert (which then needs numpy and gguf-py, see
+#                           DTG_GGUF_PY) and no container. It can be a wrapper script that starts the Python of
+#                           the conversion image through the image's own dynamic loader. DTG_CONVERT_SCRIPT and
+#                           DTG_QUANTIZE_BIN (also a wrapper if need be) name the other two tools.
 #   DTG_HF_ENV_FILE         Docker env file with HF_TOKEN for gated repositories (default: DTG_WORK_DIR/.hf_env,
 #                           used when it exists); DTG_REMOVE_HF_ENV_FILE=1 deletes it when the queue ends
 #   DTG_DEFAULT_PARALLEL    requests in parallel when a guard config has no "parallel" (default: 6)
@@ -43,6 +49,25 @@ precision_done() {
 
 env_args=()
 [ -f "$HF_ENV_FILE" ] && env_args=(--env-file "$HF_ENV_FILE")
+
+# convert_guard NAME REPO REVISION QUANTS DROP_BF16_FLAG: download the weights and write the GGUF files into
+# GGUF_DIR, in the conversion image or, when DTG_CONVERT_PYTHON is set, on this machine with the tools that
+# DTG_CONVERT_PYTHON, DTG_CONVERT_SCRIPT, DTG_QUANTIZE_BIN and DTG_GGUF_PY name. The token of the env file reaches
+# the command through its environment only.
+convert_guard() {
+  local name=$1 repo=$2 revision=$3 quants=$4 drop_bf16=$5 token
+  if [ -n "${DTG_CONVERT_PYTHON:-}" ]; then
+    token=$(sed -n 's/^HF_TOKEN=//p' "$HF_ENV_FILE" 2>/dev/null | head -n 1)
+    # shellcheck disable=SC2086
+    HF_TOKEN=${token:-${HF_TOKEN:-}} $DTG convert "$name" "$repo" "$revision" "$GGUF_DIR" --quants "$quants" $drop_bf16
+  else
+    # shellcheck disable=SC2086
+    docker run --rm --name "convert-$name" --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" -e LOGNAME="$(id -un)" \
+      "${env_args[@]}" -e PYTHONPATH=/repo/src -e PYTHONDONTWRITEBYTECODE=1 \
+      -v "$DTG_REPO_DIR:/repo:ro" -v "$DTG_WORK_DIR:/work" --entrypoint python3 "$CONVERT_IMAGE" \
+      -m dtguards convert "$name" "$repo" "$revision" /work/gguf --quants "$quants" $drop_bf16
+  fi
+}
 total=$(queue_rows "$QUEUE" | grep -c .)
 count=0
 while read -r name repo revision precisions <&3; do
@@ -66,12 +91,8 @@ while read -r name repo revision precisions <&3; do
     quants=$(printf '%s\n' ${precisions//,/ } | grep -vx BF16 | paste -sd, -)
     drop_bf16=--drop-bf16
     [[ ,$precisions, == *,BF16,* ]] && drop_bf16=""
-    # shellcheck disable=SC2086
-    docker run --rm --name "convert-$name" --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" -e LOGNAME="$(id -un)" \
-      "${env_args[@]}" -e PYTHONPATH=/repo/src -e PYTHONDONTWRITEBYTECODE=1 \
-      -v "$DTG_REPO_DIR:/repo:ro" -v "$DTG_WORK_DIR:/work" --entrypoint python3 "$CONVERT_IMAGE" \
-      -m dtguards convert "$name" "$repo" "$revision" /work/gguf --quants "${quants:--}" $drop_bf16 \
-      > "$GGUF_DIR/convert-$name.log" 2>&1 < /dev/null || { echo "FAILED conversion $name"; continue; }
+    convert_guard "$name" "$repo" "$revision" "${quants:--}" "$drop_bf16" > "$GGUF_DIR/convert-$name.log" 2>&1 < /dev/null \
+      || { echo "FAILED conversion $name: $(tail -n 1 "$GGUF_DIR/convert-$name.log" | head -c 300)"; continue; }
   fi
   all_done=1
   for quant in ${precisions//,/ }; do

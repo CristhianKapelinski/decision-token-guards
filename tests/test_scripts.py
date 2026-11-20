@@ -104,6 +104,12 @@ def run_script(workspace, *command):
     )
 
 
+def docker_calls(workspace):
+    """Every call the scripts made to the stand-in docker, one per line (empty when it was never called)."""
+    calls = workspace["tmp"] / "docker-state" / "calls.log"
+    return calls.read_text(encoding="utf-8") if calls.exists() else ""
+
+
 def record_counts(folder):
     return {path.stem: len(read_jsonl(path)) for path in sorted(folder.glob("*.jsonl"))}
 
@@ -220,7 +226,7 @@ def test_guard_queue_converts_nothing_for_local_files_and_skips_what_is_done(wor
 
 
 def test_guard_queue_converts_only_the_quantized_types_of_each_line(workspace):
-    configs, tmp = workspace["configs"], workspace["tmp"]
+    configs = workspace["configs"]
     queue = configs / "guards.tsv"
     revision = "0" * 40
     queue.write_text(
@@ -229,15 +235,45 @@ def test_guard_queue_converts_only_the_quantized_types_of_each_line(workspace):
     )
     result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
     assert result.returncode == 0, result.stdout + result.stderr
-    calls = [
-        line
-        for line in (tmp / "docker-state" / "calls.log").read_text(encoding="utf-8").splitlines()
-        if "dtguards convert" in line
-    ]
+    calls = [line for line in docker_calls(workspace).splitlines() if "dtguards convert" in line]
     only_quantized, with_bf16, bf16_only = (call.split(" /work/gguf ")[1] for call in calls)
     assert only_quantized == "--quants Q8_0,Q4_K_M --drop-bf16"
     assert with_bf16 == "--quants Q8_0"
     assert bf16_only == "--quants -"
+
+
+def test_guard_queue_converts_on_the_host_when_a_converter_interpreter_is_configured(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    log = workspace["tmp"] / "convert.log"
+    workspace["env"].update(
+        DTG=f"{sys.executable} {TESTS / 'fake_dtguards.py'}",
+        DTG_CONVERT_PYTHON="/wrapper/python.sh",
+        FAKE_CONVERT_LOG=str(log),
+    )
+    (work / ".hf_env").write_text("HF_TOKEN=fake-token\n", encoding="utf-8")
+    queue = configs / "guards.tsv"
+    queue.write_text("g\torg/g\t" + "0" * 40 + "\tQ4_K_M,BF16\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = (json.loads(line) for line in log.read_text(encoding="utf-8").splitlines())
+    assert call["argv"] == ["g", "org/g", "0" * 40, str(work / "gguf"), "--quants", "Q4_K_M"]
+    assert call["python"] == "/wrapper/python.sh" and call["token"] == "fake-token"
+    assert "dtguards convert" not in docker_calls(workspace)
+    assert "fake-token" not in result.stdout + result.stderr
+    for quant in ("Q4_K_M", "BF16"):
+        assert (work / "results" / "g" / quant / "OK").exists()
+
+
+def test_a_failed_host_conversion_is_reported_with_its_last_line(workspace):
+    configs = workspace["configs"]
+    broken = make_executable(
+        workspace["tmp"] / "bin" / "broken-dtguards", '#!/bin/sh\necho "error: bad weights" >&2\nexit 1\n'
+    )
+    workspace["env"].update(DTG=str(broken), DTG_CONVERT_PYTHON="/wrapper/python.sh")
+    queue = configs / "guards.tsv"
+    queue.write_text("g\torg/g\t" + "0" * 40 + "\tQ8_0\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_guard_queue.sh", queue)
+    assert "FAILED conversion g: error: bad weights" in result.stdout
 
 
 def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):

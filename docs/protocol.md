@@ -133,6 +133,10 @@ A rejected file is converted once more; when the second file is rejected too, th
 
 Reading the file back needs numpy and `gguf-py`, which the conversion image has (`DTG_GGUF_PY`); outside the image install the `gguf` extra.
 
+The converter runs with `DTG_CONVERT_PYTHON` (default: the interpreter that runs `dtguards`) and the quantizer is `DTG_QUANTIZE_BIN`; each can be a path, a wrapper script or a command with arguments, so a machine without containers can run both through the dynamic loader and the libraries of the conversion image.
+
+With `DTG_CONVERT_PYTHON` set, the guard queue converts on the machine instead of in the conversion image, running `$DTG convert` with the environment it was started with, so `$DTG` must be a command that can import numpy and `gguf-py`.
+
 ## Pinning and reproducibility
 
 * Weights and datasets are fetched at commit hashes, and every large file is verified against the SHA-256 published by the Hub.
@@ -165,7 +169,8 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_MAX_ERROR_RATE`, `DTG_MIN_LABEL_MASS` | 0.02, 0.5 | limits of `dtguards check` |
 | `DTG_FULL_OUTPUT_SAMPLE`, `DTG_REASONING_SAMPLE`, `DTG_REASONING_COST_ITEMS` | 300, 150, 100 | items per dataset in the full-output sample, in the reasoning sample, and cost items of reasoning guards |
 | `DTG_TEMPLATE_DATE` | today | date written by the one template that includes it |
-| `DTG_CONVERT_SCRIPT`, `DTG_QUANTIZE_BIN` | `/app/convert_hf_to_gguf.py`, `/app/llama-quantize` | tools inside the llama.cpp conversion image |
+| `DTG_CONVERT_SCRIPT`, `DTG_QUANTIZE_BIN` | `/app/convert_hf_to_gguf.py`, `/app/llama-quantize` | tools inside the llama.cpp conversion image; the quantizer may be a wrapper script or a command with arguments |
+| `DTG_CONVERT_PYTHON` | unset | interpreter command that runs the converter (a path, a wrapper script or a command with arguments); when set, the guard queue converts on the machine instead of in the image |
 | `DTG_GGUF_PY`, `DTG_MAX_WEIGHT` | `/app/gguf-py`, 1e6 | `gguf-py` folder used to read the BF16 file back, largest magnitude a weight may have |
 | `DTG_SERVER_IMAGE`, `DTG_CONVERT_IMAGE` | `ghcr.io/ggml-org/llama.cpp:server-cuda`, `...:full-cuda` | server and conversion images |
 | `DTG_LLAMA_SERVER` | unset | llama-server binary for the native script |

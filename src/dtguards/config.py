@@ -46,6 +46,7 @@ class Settings:
     reasoning_sample: int = 150
     reasoning_cost_items: int = 100
     template_date: str | None = None
+    convert_python: str | None = None
     convert_script: str = "/app/convert_hf_to_gguf.py"
     quantize_bin: str = "/app/llama-quantize"
     gguf_py: str = "/app/gguf-py"
@@ -94,6 +95,7 @@ class Settings:
             reasoning_sample=count("REASONING_SAMPLE", cls.reasoning_sample),
             reasoning_cost_items=count("REASONING_COST_ITEMS", cls.reasoning_cost_items),
             template_date=env.get(PREFIX + "TEMPLATE_DATE") or None,
+            convert_python=env.get(PREFIX + "CONVERT_PYTHON") or None,
             convert_script=text("CONVERT_SCRIPT", cls.convert_script),
             quantize_bin=text("QUANTIZE_BIN", cls.quantize_bin),
             gguf_py=text("GGUF_PY", cls.gguf_py),

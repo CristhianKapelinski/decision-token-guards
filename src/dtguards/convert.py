@@ -8,6 +8,10 @@ only the 16-bit weights), record the SHA-256 and size of every GGUF in ``<name>.
 downloaded checkpoint. The Hugging Face token, when the repository is gated, comes from ``HF_TOKEN`` for the
 duration of the run and is not written anywhere.
 
+The converter interpreter (``DTG_CONVERT_PYTHON``, default: the running one) and the quantizer
+(``DTG_QUANTIZE_BIN``) are commands, each a path, a wrapper script or a command with arguments, so a machine
+without containers can run both through the dynamic loader and the libraries of the conversion image.
+
 Methodological decision: the check sits between the conversion and the quantization because a bad conversion
 would otherwise be copied into every precision. A bad file is converted once more, since the fault comes from
 the machine and not from the weights; a second bad file stops the run with the tensors named, and the file is
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shlex
 import shutil
 import subprocess
 import sys
@@ -93,6 +98,8 @@ def convert_model(
         raise ValueError("nothing to produce: no quantization type was requested and the BF16 file is dropped")
     settings = settings or Settings.from_env()
     check = read_back or _weight_check(settings)
+    converter = shlex.split(settings.convert_python) if settings.convert_python else [sys.executable]
+    quantizer = shlex.split(settings.quantize_bin)
     out_dir.mkdir(parents=True, exist_ok=True)
     total = 2 + len(quants)
     started = time.time()
@@ -103,7 +110,7 @@ def convert_model(
     for attempt in range(1, CONVERSION_ATTEMPTS + 1):
         logger.info("2/%d converting to %s and checking the weights (attempt %d)", total, BF16, attempt)
         run(
-            [sys.executable, settings.convert_script, str(checkpoint), "--outtype", "bf16", "--outfile", str(bf16)],
+            [*converter, settings.convert_script, str(checkpoint), "--outtype", "bf16", "--outfile", str(bf16)],
             check=True,
         )
         bad = check(bf16)
@@ -117,7 +124,7 @@ def convert_model(
     for step, quant in enumerate(quants, start=3):
         target = out_dir / f"{name}-{quant}.gguf"
         logger.info("%d/%d quantizing %s", step, total, quant)
-        run([settings.quantize_bin, str(bf16), str(target), quant], check=True, stdout=subprocess.DEVNULL)
+        run([*quantizer, str(bf16), str(target), quant], check=True, stdout=subprocess.DEVNULL)
         files[quant] = target
     if keep_bf16:
         files[BF16] = bf16

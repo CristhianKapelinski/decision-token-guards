@@ -36,6 +36,25 @@ def test_environment_overrides_every_kind_of_value():
     assert settings.hf_token == "token-value"
 
 
+def test_conversion_tools_default_to_the_image_and_can_be_replaced():
+    defaults = Settings.from_env({})
+    assert defaults.convert_python is None
+    assert (defaults.convert_script, defaults.quantize_bin) == ("/app/convert_hf_to_gguf.py", "/app/llama-quantize")
+    custom = Settings.from_env(
+        {
+            "DTG_CONVERT_PYTHON": "/opt/run-python.sh",
+            "DTG_CONVERT_SCRIPT": "/opt/convert.py",
+            "DTG_QUANTIZE_BIN": "/q.sh",
+        }
+    )
+    assert (custom.convert_python, custom.convert_script, custom.quantize_bin) == (
+        "/opt/run-python.sh",
+        "/opt/convert.py",
+        "/q.sh",
+    )
+    assert Settings.from_env({"DTG_CONVERT_PYTHON": ""}).convert_python is None
+
+
 def test_weight_check_settings_have_defaults_and_can_be_overridden():
     defaults = Settings.from_env({})
     assert defaults.gguf_py == "/app/gguf-py" and defaults.max_weight == 1e6
