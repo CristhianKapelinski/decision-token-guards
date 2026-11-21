@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the article below."
+type: software
+title: "dtguards: decision-token measurement of LLM safety guards"
+authors:
+  - name: "Anonymous"
+license: MIT
+version: 0.1.0
+preferred-citation:
+  type: article
+  title: "Reading the Verdict Instead of Writing It: Decision-Token Inference Across 26 Safety Guards and 40 Decision Models"
+  authors:
+    - name: "Anonymous"
+  year: 2026
+  notes: "Under review"
