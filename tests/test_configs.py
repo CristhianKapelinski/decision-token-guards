@@ -52,6 +52,13 @@ def test_decision_queues():
     assert all(entry.prefix and set(entry.precisions) <= PRECISIONS for entry in local)
     assert [entry.name for entry in local if entry.repo == "-"] == ["openjev-flash-9b"]
     assert all(re.fullmatch(r"[0-9a-f]{40}", entry.revision) for entry in local if entry.repo != "-")
+    # the two decision models above 9B run only in 4 bits, on a 24 GB GPU; together with the 20 above, 22 open models
+    large = load_local_decision(CONFIGS / "decision_local_24gb.tsv")
+    assert [entry.name for entry in large] == ["granite-switch-30b", "pplx-decider-v1-27b"]
+    assert all(tuple(entry.precisions) == ("Q4_K_M",) and entry.prefix for entry in large)
+    assert [entry.name for entry in large if entry.repo == "-"] == ["pplx-decider-v1-27b"]
+    assert all(re.fullmatch(r"[0-9a-f]{40}", entry.revision) for entry in large if entry.repo != "-")
+    assert not {entry.name for entry in large} & {entry.name for entry in local}
     hosted = load_hosted_decision(CONFIGS / "decision_hosted.tsv")
     assert len(hosted) == 18 and len({h.name for h in hosted}) == 18
     assert sorted(h.name for h in hosted if h.free) == ["pplx-decider-flash-v1.3", "pplx-decider-v1.3"]

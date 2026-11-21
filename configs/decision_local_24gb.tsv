@@ -1,0 +1,7 @@
+# Decision models above 9 billion parameters, measured only with 4-bit weights on a 24 GB GPU, one request at a time
+# and with a context of 3,072 tokens (DTG_ACCURACY_CONCURRENCY=1 DTG_THROUGHPUT_CONCURRENCY=1
+# DTG_DECISION_CONTEXT=3072). Same columns as decision_local.tsv: name, GGUF repository, pinned revision, precisions,
+# file-name prefix. A repository of - means the GGUF was produced with `dtguards convert` and placed in gguf/<name>/.
+# Columns are tab separated; lines starting with # are comments.
+granite-switch-30b	ibm-granite/granite-switch-4.1-30b-GGUF	3ba16c482c2f671663ad034eafa26bcd9a74e1b3	Q4_K_M	granite-switch-4.1-30b-
+pplx-decider-v1-27b	-	-	Q4_K_M	pplx-decider-v1-27b-
