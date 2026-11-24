@@ -19,6 +19,11 @@ def pmon_line(second: float, pid: int, sm: str) -> str:
     return f"{stamp(second)}      0 {pid:>7}     C {sm:>5}     1      -      -      -      -   llama-server"
 
 
+def empty_line(second: float) -> str:
+    """The line ``pmon`` prints for a GPU with no process on it."""
+    return f"{stamp(second)}      0       -     -     -     -      -      -      -      -   -"
+
+
 def busy(second: float, windows=WINDOWS) -> bool:
     """Whether the server is working at ``second``: inside a timed phase long enough to measure something."""
     return any(name != "idle" and end - start >= 2 and start <= second <= end for name, (start, end) in windows.items())
@@ -30,21 +35,31 @@ def write_run(
     windows=WINDOWS,
     foreign=(),
     server_lines=True,
+    server_from=0,
+    empty_lines=True,
+    monitors_start=None,
     loads=None,
     pids=f"p1 {SERVER}\n",
     pmon_range=(0, RUN_SECONDS),
     load_range=(0, RUN_SECONDS),
 ) -> Path:
-    """A run folder with a clean history, plus ``foreign`` (second, pid, sm) pmon lines and ``loads`` {second: load}."""
+    """A run folder with a clean history, plus ``foreign`` (second, pid, sm) pmon lines and ``loads`` {second: load}.
+
+    Our server is on the GPU from second ``server_from`` (never, without ``server_lines``); the seconds before it get
+    the line ``pmon`` prints for an empty GPU, or nothing without ``empty_lines``. ``monitors_start`` is the second of
+    the ``monitors_start`` mark.
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    marks = []
+    marks = [] if monitors_start is None else [f"monitors_start,{START + monitors_start + 0.5}"]
     for name, (start, end) in windows.items():
         marks += [f"{name}_start,{START + start + 0.5}", f"{name}_end,{START + end + 0.5}"]
     (folder / "phases.csv").write_text("load_p1_start,1.0\n" + "\n".join(marks) + "\nend,2.0\n", encoding="utf-8")
     lines = ["#Date       Time        gpu   pid   type     sm    mem    enc    dec    jpg    ofa   command"]
     for second in range(*pmon_range):
-        if server_lines:
+        if server_lines and second >= server_from:
             lines.append(pmon_line(second, SERVER, "35" if busy(second, windows) else "0"))
+        elif empty_lines:
+            lines.append(empty_line(second))
     lines += [pmon_line(second, pid, str(sm)) for second, pid, sm in foreign]
     (folder / "pmon.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (folder / "server_pids.txt").write_text(pids, encoding="utf-8")

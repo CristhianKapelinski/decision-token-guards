@@ -8,7 +8,7 @@ after it. It reads, from the run folder:
 * ``phases.csv``: the ``<phase>_start`` and ``<phase>_end`` wall-clock marks. The windows judged are the idle
   window (``idle``) and every ``cost_*`` and ``throughput_*`` phase; the accuracy and full-output phases are not
   timed and are not judged. Every start/end pair counts, so a phase measured in an earlier session of a resumed
-  run is still judged.
+  run is still judged. The ``monitors_start`` mark says when the logs below were started.
 * ``pmon.txt``: ``nvidia-smi pmon -s u -d 1 -o DT``, one line per second and process on the GPU, with the
   utilization of its streaming multiprocessors (``sm``).
 * ``server_pids.txt``: one ``<label> <pid>`` line per server the scripts started, the processes that may use the GPU.
@@ -41,6 +41,8 @@ PMON_FILE = "pmon.txt"
 SERVER_PIDS_FILE = "server_pids.txt"
 LOAD_FILE = "load.txt"
 REPORT_FILE = "exclusive.txt"
+# the mark the scripts write to ``phases.csv`` when they start the GPU and load logs
+MONITORS_START = "monitors_start"
 
 IDLE_WINDOW = "idle"
 TIMED_PREFIXES = ("cost_", "throughput_")
@@ -115,9 +117,29 @@ def read_server_pids(folder: Path) -> set[int]:
     return pids
 
 
-def read_pmon(folder: Path) -> list[tuple[float, int, int | None]]:
-    """``(time, pid, sm)`` of every process line of ``pmon.txt``; ``sm`` is ``None`` when ``pmon`` prints ``-``."""
-    samples: list[tuple[float, int, int | None]] = []
+def read_mark(folder: Path, name: str) -> float | None:
+    """The earliest wall-clock time of the mark ``name`` in ``phases.csv``, or ``None`` when it is not there."""
+    path = folder / PHASES_FILE
+    if not path.exists():
+        return None
+    moments = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        mark, _, value = line.strip().partition(",")
+        if mark == name:
+            try:
+                moments.append(float(value))
+            except ValueError:
+                continue
+    return min(moments) if moments else None
+
+
+def read_pmon(folder: Path) -> list[tuple[float, int | None, int | None]]:
+    """``(time, pid, sm)`` of every dated line of ``pmon.txt``.
+
+    ``pid`` is ``None`` on the line ``pmon`` prints for a GPU with no process, and ``sm`` is ``None`` when ``pmon``
+    prints ``-`` for it.
+    """
+    samples: list[tuple[float, int | None, int | None]] = []
     path = folder / PMON_FILE
     if not path.exists():
         return samples
@@ -132,8 +154,7 @@ def read_pmon(folder: Path) -> list[tuple[float, int, int | None]]:
             sm = None if fields[5] == "-" else int(fields[5])
         except ValueError:
             continue
-        if pid is not None:
-            samples.append((moment, pid, sm))
+        samples.append((moment, pid, sm))
     return samples
 
 
@@ -159,11 +180,17 @@ def _check_gpu(folder: Path, windows: list[Window], problems: list[str]) -> None
     if not ours:
         problems.append(f"no server pid in {SERVER_PIDS_FILE}")
         return
-    samples = read_pmon(folder)
+    lines = read_pmon(folder)
+    samples = [(moment, pid, sm) for moment, pid, sm in lines if pid is not None]
     if not samples:
         problems.append(f"{PMON_FILE} has no process line: the GPU log is blind")
         return
-    first, last = min(s[0] for s in samples), max(s[0] for s in samples)
+    # the log covers the time from its first line, or from the moment the scripts started it: with no process on the
+    # GPU, as before the idle window of a clean machine, `pmon` may print a line without a process or nothing at all
+    first, last = min(line[0] for line in lines), max(line[0] for line in lines)
+    started = read_mark(folder, MONITORS_START)
+    if started is not None:
+        first = min(first, started)
     saw_server = False
     unseen: list[str] = []
     for window in windows:

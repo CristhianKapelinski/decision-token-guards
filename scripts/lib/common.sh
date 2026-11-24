@@ -14,7 +14,9 @@
 # DTG_PYTHON                interpreter that runs the CLI when DTG is unset: a path or a wrapper script, for a
 #                           machine where the interpreter cannot be started directly (default: unset)
 # DTG_NVIDIA_SMI            nvidia-smi command or wrapper script, for a machine where the GPU is read some other
-#                           way (default: nvidia-smi)
+#                           way (default: nvidia-smi); the samplers (the -lms sampling and pmon) are stopped by
+#                           their pid, so a wrapper must exec nvidia-smi, and it must pass pmon through for the
+#                           exclusive-use check (see DTG_EXCLUSIVE_CHECK)
 # DTG_WORK_DIR              root of the layout above (default: ./runs)
 # DTG_CONFIG_DIR            guard configs and queue lists (default: <repo>/configs)
 # DTG_SERVER_PORT           local port of llama-server (default: 8097)
@@ -136,6 +138,9 @@ start_monitors() {
   PMON_PID=$!
   while :; do sample_load; sleep "$DTG_LOAD_SAMPLE_SECONDS"; done >> "$RUN_DIR/load.txt" 2>&1 &
   LOAD_PID=$!
+  # with no process on the GPU, as before the idle window of a clean machine, pmon may print nothing: the check takes
+  # this mark as the start of the log
+  mark monitors_start
 }
 stop_monitors() {
   [ -n "$PMON_PID$LOAD_PID" ] || return 0

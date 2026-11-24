@@ -39,6 +39,18 @@ def test_a_process_with_a_dash_for_its_utilization_does_not_refuse(tmp_path):
     assert check_exclusive(run).ok
 
 
+def test_the_idle_window_of_a_clean_machine_is_covered_by_the_lines_pmon_prints_for_an_empty_gpu(tmp_path):
+    # no process is on the GPU until our server starts, 25 seconds after the idle window began
+    assert check_exclusive(write_run(tmp_path, server_from=35)).ok
+
+
+def test_a_pmon_that_prints_nothing_for_an_empty_gpu_is_covered_by_the_monitor_start_mark(tmp_path):
+    silent = {"server_from": 35, "empty_lines": False}
+    refused = check_exclusive(write_run(tmp_path / "unmarked", **silent))
+    assert refused.problems[0].startswith("idle: pmon.txt does not cover the window")
+    assert check_exclusive(write_run(tmp_path / "marked", monitors_start=0, **silent)).ok
+
+
 def test_a_gpu_log_that_never_shows_our_server_is_blind(tmp_path):
     result = check_exclusive(write_run(tmp_path, server_lines=False, foreign=holding_memory()))
     assert result.problems == [
