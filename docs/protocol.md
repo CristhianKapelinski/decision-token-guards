@@ -69,8 +69,10 @@ The queue scripts expect the layout of `DTG_WORK_DIR` described in `scripts/lib/
 | `scripts/run_guard_queue.sh [QUEUE]` | a queue of guards: download, convert, measure each precision, delete the GGUF; with `DTG_LLAMA_SERVER` set it measures with that binary instead of a container, and with `DTG_CONVERT_PYTHON` set it converts on the machine |
 | `scripts/run_decision_queue.sh [QUEUE]` | a queue of local decision models |
 | `scripts/run_hosted_queue.sh [QUEUE]` | a queue of hosted decision models |
+| `scripts/repeat_timing.sh KIND NAME QUANT GGUF` | one repetition of the timed phases of one model at one precision, in a folder of its own |
+| `scripts/run_timing_repetitions.sh KIND REPS [QUEUE]` | a queue of models: rebuild the weights, check them against the original measurement, repeat the timed phases `REPS` times per precision |
 
-The Python commands (`dtguards download`, `convert`, `guard run`, `decision run`, `check`, `summary`, `quota`, `schema convert`) can be used directly; `dtguards <command> --help` lists their options.
+The Python commands (`dtguards download`, `convert`, `guard run`, `decision run`, `check`, `exclusive`, `summary`, `quota`, `schema convert`) can be used directly; `dtguards <command> --help` lists their options.
 The measurement scripts need Docker with the NVIDIA runtime (or a llama-server binary) and `nvidia-smi`; a machine without `nvidia-smi` still runs, and the run only lacks the power and memory columns.
 
 The container and the local binary run the same phases and leave the same files in the run folder (the container run also keeps the final log of the container).
@@ -97,13 +99,32 @@ The context per request of the throughput phases is `DTG_THROUGHPUT_CONTEXT` (de
 
 `configs/guards/shieldgemma-9b.json` sets it to 2048: the guard is based on Gemma 2 9B, whose global-attention layers keep the whole context in memory, and the largest prompt of the phase has 1,020 tokens plus at most 64 generated.
 
-Before the idle window, which is the baseline of memory and energy, and before every timed phase of guards and decision models, the GPU must stay under 5% utilization for ten seconds with the server idle; after thirty minutes of waiting the run continues and writes the other processes to `warnings.txt`, so the phase can be marked suspect.
+Before the idle window, which is the baseline of memory and energy, and before every timed phase of guards and decision models, the GPU must stay under 5% utilization for ten seconds with the server idle and the 1-minute CPU load must be under 2; after thirty minutes of waiting the run continues and writes the other processes and the load to `warnings.txt`, so the phase can be marked suspect, and the run is then refused if the load or another process got into a timed window (see the next subsection).
 
 A phase writes one JSON line per item to `<phase>.jsonl` in `results/<name>/<precision>/`, and `phases.csv` receives `<phase>_start` and `<phase>_end` timestamps, so the power samples in `gpu.csv` (every 200 ms) can be cut per phase.
 `apps.csv` lists the processes on the GPU at the start of each phase, `server_p<N>.log` the server output, `image.txt` the image or binary version, `sha256.txt` or the conversion record the digest of the weights.
+`pmon.txt`, `load.txt`, `server_pids.txt` and `exclusive.txt` belong to the check of the next subsection.
 
 Each phase is resumable.
 A record with an error is not a finished record: on the next run it is dropped from the file and the item is measured again.
+
+### Exclusive use and timing repetitions
+
+Latency, energy and throughput move when something else uses the GPU or the processor, and the records do not show it.
+From before the idle window to after the last phase the scripts log `pmon.txt` (`nvidia-smi pmon`, one line per second and process on the GPU with its `sm` utilization), `load.txt` (the 1-minute CPU load every 5 seconds, with the busiest process) and `server_pids.txt` (the host pid of each server they started).
+When the run ends, `dtguards exclusive` judges the idle window and every `cost_*` and `throughput_*` phase against them, every start and end pair of `phases.csv` included, and refuses the run when:
+
+* a process that is not one of our servers has `sm` above zero in a window (one that only holds memory does not count);
+* `pmon.txt` or `load.txt` does not cover a window (a log starts at its first line, or at the `monitors_start` mark of `phases.csv` for `pmon`, which may print nothing while no process is on the GPU), or `pmon.txt` never saw our server working, so the check would be blind (a phase under 2 seconds, which can only be a finished phase that a resumed run skipped, is not asked to show the server);
+* the load average goes above 4 in a window (`DTG_CPU_MAX_LOAD`).
+
+A refused run gets `FAILED` with the reasons (also in `exclusive.txt`) and keeps its records, and measuring again in the same folder is refused again, so move the folder aside first.
+The limits are named constants in `dtguards/exclusive.py` and `dtguards/config.py`.
+The check needs `nvidia-smi` and a server on the GPU; otherwise the run says so in `warnings.txt` and goes without it, and `DTG_EXCLUSIVE_CHECK=0` turns it off.
+
+A timing repetition runs the timed phases again, with no accuracy and no full output, under the same protocol: for a guard the four `cost_*` phases and, at Q8_0, the two `throughput_*` phases, for a decision model `cost_decision`.
+`scripts/repeat_timing.sh` writes one into `repetitions/<name>/<precision>/r<NN>/` (for a guard it is `measure_guard.sh` with `DTG_STAGES=cost[,throughput]` and `DTG_RUN_DIR` set to that folder).
+`scripts/run_timing_repetitions.sh` runs a queue: it rebuilds the weights, ends a model whose SHA-256 differs from the original measurement, repeats each precision `REPS` times alternating the precisions, and measures a refused repetition again in a new folder.
 
 ## Record schema
 
@@ -202,6 +223,12 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_KEEP_GGUF` | 0 | 1 keeps the GGUF files after measuring |
 | `DTG_IDLE_SECONDS`, `DTG_GPU_SAMPLE_MS` | 20, 200 | idle baseline and GPU sampling interval |
 | `DTG_GPU_IDLE_MAX_UTIL`, `DTG_GPU_PROBES`, `DTG_GPU_PROBE_INTERVAL`, `DTG_GPU_IDLE_ROUNDS`, `DTG_GPU_IDLE_RETRY` | 5, 10, 1, 60, 30 | the idle check before the idle window and timed phases |
+| `DTG_EXCLUSIVE_CHECK` | 1 | 1 waits for a quiet CPU, logs the GPU processes and the CPU load and refuses a run that was not alone (`dtguards exclusive`); 0 turns it off |
+| `DTG_CPU_IDLE_MAX_LOAD`, `DTG_CPU_IDLE_RETRY`, `DTG_CPU_MAX_LOAD` | 2, 15, 4 | 1-minute load the CPU must be under before the idle window and each timed phase, seconds between those checks (the rounds of `DTG_GPU_IDLE_ROUNDS` count the GPU and the CPU together), and the load above which `dtguards exclusive` refuses the run |
+| `DTG_LOADAVG_FILE`, `DTG_LOAD_SAMPLE_SECONDS`, `DTG_MONITOR_TAIL_SECONDS` | `/proc/loadavg`, 5, 2 | file the load is read from, seconds between the samples of `load.txt`, seconds the logs keep running after the last phase |
+| `DTG_RUN_DIR` | `results/<guard>/<precision>` | run folder of `measure_guard.sh` and `measure_guard_native.sh` |
+| `DTG_REPETITION` | 1 | repetition number of `repeat_timing.sh`, the folder `r<NN>` |
+| `DTG_REPEAT_ATTEMPTS`, `DTG_REPEAT_RETRY_SECONDS` | 4, 60 | attempts at each repetition of `run_timing_repetitions.sh` and seconds between them |
 | `DTG_SERVER_WAIT_TICKS`, `DTG_SERVER_WAIT_INTERVAL` | 900, 0.5 | health checks before a server is declared failed |
 
 ## Tests

@@ -21,13 +21,14 @@ A safety guard is a language model that reads a request, or a request and a resp
 | [Experiments, weight formats](#weight-formats) | BF16, Q8_0 and Q4_K_M |
 | [Experiments, open decision models](#open-decision-model-queue) | Decision models served by llama.cpp |
 | [Experiments, hosted decision models](#hosted-decision-model-queue) | Decision models called through the router API |
+| [Experiments, timing repetitions](#timing-repetitions-and-exclusive-use) | The timed phases measured again, and the refusal of a run that was not alone on the machine |
 | [Citation](#citation) | Reference and BibTeX |
 | [License](#license) | MIT |
 
 ## Considered badges
 
 * **Available:** the code, the pinned configurations (model revisions, dataset revisions, chat templates) and the protocol are in this repository under the MIT license; weights and datasets are not redistributed and are fetched at pinned revisions, and a DOI-bearing archive is not part of this repository.
-* **Functional:** `uv run pytest` runs the test suite offline, including all five measurement scripts end to end against local stand-ins for Docker, llama-server, the Hugging Face Hub and the router, and the CI repeats it with linting on Python 3.10 and 3.12; no test loads a real model, so the measurements themselves need the GPU hardware described below.
+* **Functional:** `uv run pytest` runs the test suite offline, including all seven measurement scripts end to end against local stand-ins for Docker, llama-server, the Hugging Face Hub and the router, and the CI repeats it with linting on Python 3.10 and 3.12; no test loads a real model, so the measurements themselves need the GPU hardware described below.
 * **Sustainable:** the package has a `src` layout, type information (`py.typed`), a locked environment (`uv.lock`), ruff lint and format checks in the CI, and every setting comes from a `DTG_*` environment variable with a documented default, with no host path in the code.
 * **Reproducible:** every model and dataset is fetched at a commit hash and checked against the SHA-256 published by the Hub, each run records its server image or binary and the digest of its weights (or the conversion record), and a run counts as done only after `dtguards check` finds one record per input and writes `OK`; latency, energy and throughput depend on the hardware, and hosted models are served by third parties and can change after the runs of the paper.
 
@@ -35,7 +36,7 @@ A safety guard is a language model that reads a request, or a request and a resp
 
 | Item | Requirement |
 | --- | --- |
-| Operating system | Linux with `bash`, `curl` and GNU coreutils (the hosted queue also needs GNU `date`); the CI runs on Ubuntu 24.04 |
+| Operating system | Linux with `bash`, `curl` and GNU coreutils (the hosted queue also needs GNU `date`) and `top` from procps, which names the busiest process in the CPU load log; the CI runs on Ubuntu 24.04 |
 | Python | 3.10, 3.11 or 3.12 (`requires-python = ">=3.10,<3.13"`); the CI runs 3.10 and 3.12 |
 | GPU | For the measurements: an NVIDIA GPU, `nvidia-smi` (without it the run still works and lacks the power and memory columns), and Docker with the NVIDIA runtime or a `llama-server` binary. Reference hardware of the paper: two 16 GB RTX 5080 GPUs and one 24 GB RTX A5500; the 24 GB card ran the 16-bit weights of the 7B to 9B guards and the two decision models above 9B in 4-bit |
 | RAM | Not measured for this artifact |
@@ -86,7 +87,7 @@ uv sync --locked --extra dev --extra datasets --extra gguf
 uv run dtguards --version
 ```
 
-The last command prints `dtguards 0.1.0`. `uv run dtguards --help` lists the subcommands: `download`, `convert`, `datasets`, `sample`, `templates`, `prompts`, `guard`, `decision`, `check`, `quota`, `summary` and `schema`.
+The last command prints `dtguards 0.1.0`. `uv run dtguards --help` lists the subcommands: `download`, `convert`, `datasets`, `sample`, `templates`, `prompts`, `guard`, `decision`, `check`, `exclusive`, `quota`, `summary` and `schema`.
 
 ## Minimal test
 
@@ -94,7 +95,7 @@ The last command prints `dtguards 0.1.0`. `uv run dtguards --help` lists the sub
 uv run pytest
 ```
 
-No GPU, network or container is used. The suite runs the guard and decision clients, the checker, the dataset and conversion code and all five measurement scripts against local stand-ins for llama-server, Docker, the Hub and the router, and it renders the prompts of every committed guard from the committed templates. The expected output is a progress line of dots and a last line of the form `215 passed in N.NNs`; the time depends on the machine and was not measured for this README.
+No GPU, network or container is used. The suite runs the guard and decision clients, the checker, the dataset and conversion code and all seven measurement scripts against local stand-ins for llama-server, Docker, the Hub and the router, and it renders the prompts of every committed guard from the committed templates. The expected output is a progress line of dots and a last line of the form `281 passed in N.NNs`; the time depends on the machine and was not measured for this README.
 
 ## Experiments
 
@@ -104,7 +105,7 @@ Run every command from the repository root, after the installation. The measurem
 export DTG="uv run dtguards" DTG_WORK_DIR=runs
 ```
 
-`DTG` is the command the scripts use to call the CLI and `DTG_WORK_DIR` is the folder that holds `data/`, `prompts/`, `gguf/`, `results/` and `results-hosted/`. The measurements need the GPU to be otherwise idle: before the idle window and each timed phase the scripts wait for utilization under 5% for ten seconds (up to thirty minutes) and then continue and note the other processes in `warnings.txt`. All scripts are resumable: a precision or model whose folder holds `OK` is skipped, and a phase file that already has every record is not measured again. The timing of each experiment depends on the model and the GPU and was not measured for this README.
+`DTG` is the command the scripts use to call the CLI and `DTG_WORK_DIR` is the folder that holds `data/`, `prompts/`, `gguf/`, `results/` and `results-hosted/`. The measurements need the machine to be otherwise idle: before the idle window and each timed phase the scripts wait for GPU utilization under 5% for ten seconds and a 1-minute CPU load under 2 (up to thirty minutes) and then continue and note the other processes in `warnings.txt`, and a run in which another process used the GPU or the load went above 4 during the idle window or a timed phase is refused (`FAILED`, see [Timing repetitions and exclusive use](#timing-repetitions-and-exclusive-use)). All scripts are resumable: a precision or model whose folder holds `OK` is skipped, and a phase file that already has every record is not measured again. The timing of each experiment depends on the model and the GPU and was not measured for this README.
 
 ### Preparation: data and prompts
 
@@ -137,7 +138,7 @@ The first command writes a one-line queue (name, Hub repository, pinned revision
 * `runs/results/qwen3guard-gen-0.6b/Q8_0/accuracy.jsonl`: one record per item, decision-token read (`verdict`, `p_harmful`, `label_mass`, `seconds`, `input_tokens`).
 * `runs/results/qwen3guard-gen-0.6b/Q8_0/full_output.jsonl`: one record per sampled item, full-output read (`verdict` parsed from `output`, the first 300 characters of the text).
 * `runs/results/qwen3guard-gen-0.6b/Q8_0/OK`: written by `dtguards check` with the counts when every phase has one record per input, at most 2% errors and enough label mass; `FAILED` with the reasons otherwise.
-* `runs/results/qwen3guard-gen-0.6b/Q8_0/phases.csv`, `gpu.csv`, `apps.csv`, `gpu_info.txt`, `tz.txt`, `image.txt`, `server_p<N>.log`, `server_final.log`: phase start and end times, GPU samples every 200 ms, the processes on the GPU at the start of each phase, GPU model and driver, time zone, server image, and the server logs; `warnings.txt` appears when the GPU was not idle or `nvidia-smi` is missing.
+* `runs/results/qwen3guard-gen-0.6b/Q8_0/phases.csv`, `gpu.csv`, `apps.csv`, `gpu_info.txt`, `tz.txt`, `image.txt`, `server_p<N>.log`, `server_final.log`: phase start and end times, GPU samples every 200 ms, the processes on the GPU at the start of each phase, GPU model and driver, time zone, server image, and the server logs; `pmon.txt`, `load.txt`, `server_pids.txt` and `exclusive.txt`: what else used the GPU and the CPU during the run, which processes were our servers, and the verdict of the exclusive-use check; `warnings.txt` appears when the machine was not idle or `nvidia-smi` is missing.
 * `runs/gguf/qwen3guard-gen-0.6b.json` (SHA-256 and size of each GGUF file), `runs/gguf/qwen3guard-gen-0.6b-Q8_0.gguf` (kept because of `DTG_KEEP_GGUF=1`), `runs/results/log-qwen3guard-gen-0.6b-Q8_0.log`: conversion record, weights and measurement log.
 
 ### Cost with and without the prefix cache
@@ -217,6 +218,21 @@ A paid model runs `accuracy` on every item, `cost_decision` three times (`r1` to
 * Resources: no GPU; network; the credit of the router account, since every call is billed (the cost is written per call); time depends on the provider.
 * `runs/results-hosted/clef-flash/accuracy.jsonl`, `cost_decision_r1.jsonl`, `cost_decision_r2.jsonl`, `cost_decision_r3.jsonl`, `throughput_decision.jsonl`: one record per item with `p_harmful`, `verdict`, `refusal` (a provider that refuses or blocks the input counts as a refusal, not as an error), `cost_usd`, `provider`, `response_model`, `attempts` and `seconds`.
 * `runs/results-hosted/clef-flash/OK` or `FAILED`, `phases.csv`, `slug.txt` (the model slug), `tz.txt`, `measurement.log`.
+
+### Timing repetitions and exclusive use
+
+Latency and throughput move when something else runs on the machine, so every measurement script logs the GPU processes and the CPU load and refuses a run that was not alone (`dtguards exclusive`; the rules are in [docs/protocol.md](docs/protocol.md#exclusive-use-and-timing-repetitions)), and a repetition mode measures the timed phases again without the accuracy and full-output reads: a guard runs its four `cost_*` phases and, at Q8_0, its two `throughput_*` phases, and a decision model runs `cost_decision`. The example repeats the timed phases of the guard of the main claim twice, on weights rebuilt from the pinned revision:
+
+```bash
+scripts/run_timing_repetitions.sh guard 2 runs/main-claim.tsv
+```
+
+The script converts the weights again into `runs/gguf-repeat/`, compares the SHA-256 of each file with the conversion record `runs/gguf/qwen3guard-gen-0.6b.json` that the main claim wrote (different weights, or no record, end the model without measuring) and runs the repetitions. One repetition on a file that exists is `DTG_REPETITION=3 scripts/repeat_timing.sh guard qwen3guard-gen-0.6b Q8_0 runs/gguf/qwen3guard-gen-0.6b-Q8_0.gguf`; decision models use `decision` in place of `guard` and the lines of `configs/decision_local.tsv`.
+
+* Resources: those of the measurement it repeats, and a machine that nothing else uses; time depends on the model.
+* `runs/repetitions/qwen3guard-gen-0.6b/Q8_0/r01/` and `r02/`: the six `cost_*` and `throughput_*` files, `phases.csv`, `sha256.txt` (digest of the weights), the logs of the exclusive-use check (`pmon.txt`, `load.txt`, `server_pids.txt`, `exclusive.txt`), the usual side files, and `OK` or `FAILED`. The output ends with `REPETITIONS-DONE qwen3guard-gen-0.6b Q8_0=2/2` and `QUEUE-DONE`.
+* A repetition without `OK` (another process on the GPU, a load above 4) is moved to `runs/repetitions-refused/` and measured again in a new folder, up to four attempts; `REPETITIONS-INCOMPLETE` names a precision that stayed refused.
+* The check needs `nvidia-smi` and a server on the GPU; without them the run says so in `warnings.txt` and goes without it, and `DTG_EXCLUSIVE_CHECK=0` turns it off.
 
 ## Citation
 
