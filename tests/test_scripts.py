@@ -106,10 +106,11 @@ def workspace(tmp_path):
         "DTG_LOADAVG_FILE": str(loadavg),
         "DTG_CPU_IDLE_RETRY": "0.1",
         "DTG_LOAD_SAMPLE_SECONDS": "0.5",
-        "DTG_MONITOR_TAIL_SECONDS": "0",
+        "DTG_MONITOR_TAIL_SECONDS": "0.3",
         "DTG_SERVER_IMAGE": "fake-image",
         "FAKE_DOCKER_STATE": str(tmp_path / "docker-state"),
         "FAKE_SMI_PROBE_LOG": str(tmp_path / "idle-probes.log"),
+        "FAKE_PMON_INTERVAL": "0.1",
     }
     return {
         "work": work,

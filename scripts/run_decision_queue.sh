@@ -89,11 +89,12 @@ while read -r name repo revision precisions prefix <&3; do
           --phase accuracy_late --out "$RUN_DIR/late/accuracy.jsonl" >> "$RUN_DIR/measurement.log" 2>&1
       fi
     done
+    # the logs run on for DTG_MONITOR_TAIL_SECONDS with the server still up, so even a short last phase has samples
+    stop_monitors
     docker rm -f "$CONTAINER" >/dev/null 2>&1
     CONTAINER=""
     stop_gpu_sampler
     mark end
-    stop_monitors
     [ "$started" = 1 ] && { exclusive_check || started=0; }
     if [ "$started" = 1 ]; then
       if [ -d "$RUN_DIR/late" ]; then

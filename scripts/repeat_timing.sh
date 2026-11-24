@@ -65,10 +65,10 @@ repeat_decision() {
   $DTG decision run --model "$NAME" --items "$DATA_DIR/cost.jsonl" --concurrency 1 \
     --url "http://127.0.0.1:$DTG_SERVER_PORT/v1/systemone" --phases-file "$RUN_DIR/phases.csv" \
     --phase cost_decision --out "$RUN_DIR/cost_decision.jsonl" >> "$RUN_DIR/measurement.log" 2>&1
+  stop_monitors
   docker rm -f "$CONTAINER" >/dev/null 2>&1
   stop_gpu_sampler
   mark end
-  stop_monitors
   exclusive_check || { echo "MODEL-FAILED $NAME $QUANT"; exit 1; }
   $DTG check "$RUN_DIR" "cost_decision=$DATA_DIR/cost.jsonl" > /dev/null \
     || { tail -3 "$RUN_DIR/measurement.log" >> "$RUN_DIR/FAILED"; echo "MODEL-FAILED $NAME $QUANT"; exit 1; }
