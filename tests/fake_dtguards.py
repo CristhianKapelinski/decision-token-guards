@@ -1,8 +1,8 @@
 """A stand-in for the ``dtguards`` command for the queue scripts.
 
 ``convert`` writes the GGUF files a real conversion would leave (empty of weights), without downloading
-anything, and appends what it was called with to the file named by ``FAKE_CONVERT_LOG``; every other command is
-the real one.
+anything, and appends what it was called with to the file named by ``FAKE_CONVERT_LOG``; ``download`` writes one
+file for each file name it is given and logs the call to ``FAKE_DOWNLOAD_LOG``; every other command is the real one.
 """
 
 from __future__ import annotations
@@ -31,6 +31,19 @@ def convert(argv: list[str]) -> int:
     return 0
 
 
+def download(argv: list[str]) -> int:
+    """``download REPO REVISION DEST FILE...``: the files hold the same bytes as the converted ones."""
+    destination = Path(argv[2])
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in argv[3:]:
+        (destination / name).write_bytes(b"weights")
+    with open(os.environ["FAKE_DOWNLOAD_LOG"], "a", encoding="utf-8") as log:
+        log.write(json.dumps({"argv": argv}) + "\n")
+    return 0
+
+
 if __name__ == "__main__":
     arguments = sys.argv[1:]
-    sys.exit(convert(arguments[1:]) if arguments[:1] == ["convert"] else main(arguments))
+    if arguments[:1] == ["convert"]:
+        sys.exit(convert(arguments[1:]))
+    sys.exit(download(arguments[1:]) if arguments[:1] == ["download"] else main(arguments))

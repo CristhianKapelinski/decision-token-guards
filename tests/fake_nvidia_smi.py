@@ -8,8 +8,9 @@ It answers the calls the scripts make:
   nothing, and any other query prints one line of GPU facts;
 * ``pmon -s u -d 1 -o DT`` runs until it is killed and prints, every ``FAKE_PMON_INTERVAL`` seconds (default 0.2),
   one line for each of our fake servers, the processes started with ``fake_llama.py --port $DTG_SERVER_PORT``
-  (utilization 30), plus one line for the pid in ``FAKE_PMON_OTHER`` (utilization 20) when it is set.
-  ``FAKE_PMON_BLIND=1`` leaves our servers out, as a ``pmon`` that cannot see them would.
+  (utilization 30), plus one line for the pid in ``FAKE_PMON_OTHER`` (utilization 20) when it is set; when
+  ``FAKE_PMON_OTHER_FLAG`` names a file, that line is printed only while the file exists, so a test can make the
+  other process go away. ``FAKE_PMON_BLIND=1`` leaves our servers out, as a ``pmon`` that cannot see them would.
 """
 
 from __future__ import annotations
@@ -52,7 +53,8 @@ def pmon() -> int:
         lines = (
             [] if os.environ.get("FAKE_PMON_BLIND") else [pmon_line(pid, SERVER_UTILIZATION) for pid in server_pids()]
         )
-        if os.environ.get("FAKE_PMON_OTHER"):
+        flag = os.environ.get("FAKE_PMON_OTHER_FLAG")
+        if os.environ.get("FAKE_PMON_OTHER") and (not flag or Path(flag).exists()):
             lines.append(pmon_line(int(os.environ["FAKE_PMON_OTHER"]), OTHER_UTILIZATION))
         if not lines:
             lines.append(

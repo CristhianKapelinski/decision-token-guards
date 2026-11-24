@@ -765,6 +765,165 @@ def test_a_repetition_needs_a_kind_and_a_number(workspace):
     assert result.returncode == 2 and "usage:" in result.stderr
 
 
+WEIGHTS_SHA256 = hashlib.sha256(b"weights").hexdigest()  # what the fake conversion and download write
+
+
+def write_original_record(work, name, quants, sha256=WEIGHTS_SHA256):
+    """gguf/<name>.json as `dtguards convert` writes it for the original measurement of a guard."""
+    files = {quant: {"file": f"{name}-{quant}.gguf", "bytes": 7, "sha256": sha256} for quant in quants}
+    record = {"name": name, "repo": "org/g", "revision": "0" * 40, "seconds": 1, "files": files}
+    (work / "gguf" / f"{name}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+
+
+def run_repetitions(workspace, kind, reps, queue_text, **env):
+    """Run scripts/run_timing_repetitions.sh over a queue written from queue_text, on the fake conversion."""
+    tmp, queue = workspace["tmp"], workspace["configs"] / f"{kind}.tsv"
+    queue.write_text(queue_text, encoding="utf-8")
+    workspace["env"].update(
+        {
+            "DTG": f"{sys.executable} {TESTS / 'fake_dtguards.py'}",
+            "DTG_CONVERT_PYTHON": "/wrapper/python.sh",
+            "DTG_LLAMA_SERVER": workspace["llama_server"],
+            "DTG_REPEAT_RETRY_SECONDS": "0",
+            "FAKE_CONVERT_LOG": str(tmp / "convert.log"),
+            "FAKE_DOWNLOAD_LOG": str(tmp / "download.log"),
+            **env,
+        }
+    )
+    return run_script(workspace, SCRIPTS / "run_timing_repetitions.sh", kind, reps, queue)
+
+
+def logged_calls(workspace, name):
+    log = workspace["tmp"] / name
+    return [json.loads(line)["argv"] for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_the_repetition_queue_rebuilds_the_weights_checks_them_and_alternates_the_precisions(workspace):
+    work = workspace["work"]
+    write_original_record(work, "g", ("Q8_0", "Q4_K_M"))
+    result = run_repetitions(workspace, "guard", 2, "g\torg/g\t" + "0" * 40 + "\tQ8_0,Q4_K_M\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    out = result.stdout
+    assert "sha256 equal to the original: g Q8_0" in out and "sha256 equal to the original: g Q4_K_M" in out
+    assert "REPETITIONS-DONE g Q8_0=2/2 Q4_K_M=2/2" in out and out.rstrip().endswith("QUEUE-DONE")
+    runs = {
+        (quant, number): work / "repetitions" / "g" / quant / f"r{number:02d}"
+        for quant in ("Q8_0", "Q4_K_M")
+        for number in (1, 2)
+    }
+    assert all((run / "OK").exists() for run in runs.values())
+    started = sorted((phase_marks(run)["idle_start"], key) for key, run in runs.items())
+    assert [key for _, key in started] == [("Q8_0", 1), ("Q4_K_M", 1), ("Q8_0", 2), ("Q4_K_M", 2)]
+    (call,) = logged_calls(workspace, "convert.log")
+    assert call[3] == str(work / "gguf-repeat" / "g") and call[4:] == ["--quants", "Q8_0,Q4_K_M", "--drop-bf16"]
+    assert not list((work / "gguf-repeat").rglob("*.gguf")) and (work / "gguf" / "g.json").exists()
+    assert not list((work / "repetitions-refused").iterdir())
+    again = run_script(
+        workspace, SCRIPTS / "run_timing_repetitions.sh", "guard", "2", workspace["configs"] / "guard.tsv"
+    )
+    assert "already measured: g" in again.stdout and len(logged_calls(workspace, "convert.log")) == 1
+
+
+@pytest.mark.parametrize("original", ["f" * 64, None])
+def test_weights_that_differ_from_the_original_or_have_none_to_compare_with_are_not_measured(workspace, original):
+    work = workspace["work"]
+    if original:
+        write_original_record(work, "g", ("Q8_0",), sha256=original)
+    result = run_repetitions(workspace, "guard", 1, "g\torg/g\t" + "0" * 40 + "\tQ8_0\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = f"SHA256-DIFFERENT g Q8_0: original {original or 'unknown'}, now {WEIGHTS_SHA256}"
+    assert expected in result.stdout and "REPETITIONS-DONE" not in result.stdout
+    assert not (work / "repetitions" / "g").exists() and not list((work / "gguf-repeat").rglob("*.gguf"))
+
+
+def test_a_refused_repetition_is_moved_aside_and_measured_again_in_a_new_folder(workspace):
+    work = workspace["work"]
+    write_original_record(work, "g", ("Q4_K_M",))
+    other = workspace["tmp"] / "other-process-on-the-gpu"
+    other.write_text("", encoding="utf-8")
+    first_failure = work / "repetitions" / "g" / "Q4_K_M" / "r01" / "FAILED"
+
+    def lift_the_other_process_after_the_first_refusal():
+        deadline = time.time() + 60
+        while time.time() < deadline and not first_failure.exists():
+            time.sleep(0.05)
+        other.unlink()
+
+    lifter = threading.Thread(target=lift_the_other_process_after_the_first_refusal)
+    lifter.start()
+    result = run_repetitions(
+        workspace,
+        "guard",
+        1,
+        "g\torg/g\t" + "0" * 40 + "\tQ4_K_M\n",
+        FAKE_PMON_OTHER="777",
+        FAKE_PMON_OTHER_FLAG=str(other),
+        DTG_REPEAT_RETRY_SECONDS="2",
+    )
+    lifter.join()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "attempt 1" in result.stdout and "refused: " in result.stdout and "attempt 2" in result.stdout
+    assert "REPETITIONS-DONE g Q4_K_M=1/1" in result.stdout
+    (refused,) = (work / "repetitions-refused").iterdir()
+    assert (
+        refused.name.startswith("g-Q4_K_M-r1-") and "another process used the GPU" in (refused / "FAILED").read_text()
+    )
+    final = work / "repetitions" / "g" / "Q4_K_M" / "r01"
+    assert (final / "OK").exists() and not (final / "FAILED").exists()
+
+
+def test_a_repetition_that_stays_refused_is_reported_as_incomplete(workspace):
+    work = workspace["work"]
+    write_original_record(work, "g", ("Q4_K_M",))
+    result = run_repetitions(
+        workspace, "guard", 1, "g\torg/g\t" + "0" * 40 + "\tQ4_K_M\n", FAKE_PMON_OTHER="777", DTG_REPEAT_ATTEMPTS="2"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REPETITIONS-INCOMPLETE g Q4_K_M=0/1" in result.stdout and "attempt 3" not in result.stdout
+    assert len(list((work / "repetitions-refused").iterdir())) == 1
+    assert (work / "repetitions" / "g" / "Q4_K_M" / "r01" / "FAILED").exists()
+
+
+def test_the_repetition_queue_measures_decision_models_on_the_weights_of_the_queue_folder(workspace):
+    work = workspace["work"]
+    (work / "gguf" / "dm").mkdir()
+    weights = work / "gguf" / "dm" / "dm-Q8_0.gguf"
+    weights.write_bytes(b"weights")
+    original = work / "results" / "dm" / "Q8_0"
+    original.mkdir(parents=True)
+    (original / "sha256.txt").write_text(f"{WEIGHTS_SHA256}  {weights}\n", encoding="utf-8")
+    result = run_repetitions(workspace, "decision", 2, "dm\t-\t-\tQ8_0\tdm-\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REPETITIONS-DONE dm Q8_0=2/2" in result.stdout
+    assert all((work / "repetitions" / "dm" / "Q8_0" / f"r{n:02d}" / "OK").exists() for n in (1, 2))
+    assert weights.exists() and not logged_calls(workspace, "download.log")
+
+
+def test_the_repetition_queue_downloads_the_official_files_of_a_decision_model_and_deletes_them(workspace):
+    work = workspace["work"]
+    for quant in ("Q8_0", "Q4_K_M"):
+        original = work / "results" / "dm" / quant
+        original.mkdir(parents=True)
+        (original / "sha256.txt").write_text(f"{WEIGHTS_SHA256}  /somewhere/dm-{quant}.gguf\n", encoding="utf-8")
+    result = run_repetitions(workspace, "decision", 1, "dm\torg/dm\t" + "1" * 40 + "\tQ8_0,Q4_K_M\tdm-\n")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REPETITIONS-DONE dm Q8_0=1/1 Q4_K_M=1/1" in result.stdout
+    folder = str(work / "gguf-repeat" / "dm")
+    assert logged_calls(workspace, "download.log") == [
+        ["org/dm", "1" * 40, folder, "dm-Q8_0.gguf"],
+        ["org/dm", "1" * 40, folder, "dm-Q4_K_M.gguf"],
+    ]
+    assert not list((work / "gguf-repeat").rglob("*.gguf"))
+
+
+@pytest.mark.parametrize(
+    "arguments", [["model", "2"], ["guard", "0"], ["guard", "two"], ["guard"], ["guard", "2", "/no/such/queue.tsv"]]
+)
+def test_the_repetition_queue_refuses_arguments_it_cannot_use(workspace, arguments):
+    result = run_script(workspace, SCRIPTS / "run_timing_repetitions.sh", *arguments)
+    assert result.returncode == 2 and ("usage:" in result.stderr or "queue not found" in result.stderr)
+
+
 def test_hosted_queue_runs_paid_and_free_models(workspace):
     work, configs = workspace["work"], workspace["configs"]
     router = FakeLlama().start()
