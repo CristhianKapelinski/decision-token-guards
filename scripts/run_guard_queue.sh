@@ -36,9 +36,9 @@
 set -u
 # shellcheck source=lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/convert_common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/convert_common.sh"
 QUEUE=${1:-$DTG_CONFIG_DIR/guards.tsv}
-CONVERT_IMAGE=${DTG_CONVERT_IMAGE:-ghcr.io/ggml-org/llama.cpp:full-cuda}
-HF_ENV_FILE=${DTG_HF_ENV_FILE:-$DTG_WORK_DIR/.hf_env}
 SCRIPTS=$(dirname "${BASH_SOURCE[0]}")
 # the server runs in a container (measure_guard.sh), or as the llama-server binary DTG_LLAMA_SERVER names when it is
 # set (measure_guard_native.sh); the stages, phases and files are the same either way
@@ -56,27 +56,6 @@ precision_done() {
   [ -f "$RESULTS_DIR/$1/$2/OK" ] && { [ ! -f "$PROMPTS_LATE_DIR/$1.jsonl" ] || [ -f "$RESULTS_DIR/$1/$2/late/OK" ]; }
 }
 
-env_args=()
-[ -f "$HF_ENV_FILE" ] && env_args=(--env-file "$HF_ENV_FILE")
-
-# convert_guard NAME REPO REVISION QUANTS DROP_BF16_FLAG: download the weights and write the GGUF files into
-# GGUF_DIR, in the conversion image or, when DTG_CONVERT_PYTHON is set, on this machine with the tools that
-# DTG_CONVERT_PYTHON, DTG_CONVERT_SCRIPT, DTG_QUANTIZE_BIN and DTG_GGUF_PY name. The token of the env file reaches
-# the command through its environment only.
-convert_guard() {
-  local name=$1 repo=$2 revision=$3 quants=$4 drop_bf16=$5 token
-  if [ -n "${DTG_CONVERT_PYTHON:-}" ]; then
-    token=$(sed -n 's/^HF_TOKEN=//p' "$HF_ENV_FILE" 2>/dev/null | head -n 1)
-    # shellcheck disable=SC2086
-    HF_TOKEN=${token:-${HF_TOKEN:-}} $DTG convert "$name" "$repo" "$revision" "$GGUF_DIR" --quants "$quants" $drop_bf16
-  else
-    # shellcheck disable=SC2086
-    docker run --rm --name "convert-$name" --user "$(id -u):$(id -g)" -e HOME=/tmp -e USER="$(id -un)" -e LOGNAME="$(id -un)" \
-      "${env_args[@]}" -e PYTHONPATH=/repo/src -e PYTHONDONTWRITEBYTECODE=1 \
-      -v "$DTG_REPO_DIR:/repo:ro" -v "$DTG_WORK_DIR:/work" --entrypoint python3 "$CONVERT_IMAGE" \
-      -m dtguards convert "$name" "$repo" "$revision" /work/gguf --quants "$quants" $drop_bf16
-  fi
-}
 total=$(queue_rows "$QUEUE" | grep -c .)
 count=0
 while read -r name repo revision precisions <&3; do
@@ -95,12 +74,7 @@ while read -r name repo revision precisions <&3; do
     continue
   fi
   if [ "$repo" != "-" ] && [ "$missing_file" = 1 ]; then
-    # the quantized types of the line; BF16 is the converted file itself, and a line with only BF16 (a GPU that
-    # measures the 16-bit weights alone) converts without quantizing ("-")
-    quants=$(printf '%s\n' ${precisions//,/ } | grep -vx BF16 | paste -sd, -)
-    drop_bf16=--drop-bf16
-    [[ ,$precisions, == *,BF16,* ]] && drop_bf16=""
-    convert_guard "$name" "$repo" "$revision" "${quants:--}" "$drop_bf16" > "$GGUF_DIR/convert-$name.log" 2>&1 < /dev/null \
+    convert_precisions "$name" "$repo" "$revision" "$precisions" "$GGUF_DIR" > "$GGUF_DIR/convert-$name.log" 2>&1 < /dev/null \
       || { echo "FAILED conversion $name: $(tail -n 1 "$GGUF_DIR/convert-$name.log" | head -c 300)"; continue; }
   fi
   all_done=1
