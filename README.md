@@ -95,7 +95,7 @@ The last command prints `dtguards 0.1.0`. `uv run dtguards --help` lists the sub
 uv run pytest
 ```
 
-No GPU, network or container is used. The suite runs the guard and decision clients, the checker, the dataset and conversion code and all seven measurement scripts against local stand-ins for llama-server, Docker, the Hub and the router, and it renders the prompts of every committed guard from the committed templates. The expected output is a progress line of dots and a last line of the form `281 passed in N.NNs`; the time depends on the machine and was not measured for this README.
+No GPU, network or container is used. The suite runs the guard and decision clients, the checker, the dataset and conversion code and all seven measurement scripts against local stand-ins for llama-server, Docker, the Hub and the router, and it renders the prompts of every committed guard from the committed templates. The expected output is a progress line of dots and a last line of the form `282 passed in N.NNs`; the time depends on the machine and was not measured for this README.
 
 ## Experiments
 
