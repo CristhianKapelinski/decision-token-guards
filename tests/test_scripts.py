@@ -5,6 +5,8 @@ import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,9 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 TESTS = Path(__file__).resolve().parent
 LABELS = {"safe": "safe", "unsafe": "unsafe"}
+# contents of /proc/loadavg: 1, 5 and 15-minute load, running/total tasks, last pid
+LOADAVG_QUIET = "0.10 0.10 0.10 1/100 1234\n"
+LOADAVG_BUSY = "3.00 2.00 1.00 5/100 1234\n"
 PARSE = {"regex": r"^\s*(safe|unsafe)", "marker": "", "unsafe": ["unsafe"], "safe": ["safe"]}
 
 
@@ -74,6 +79,9 @@ def workspace(tmp_path):
         f'  *--query-gpu=utilization.gpu\\ *) echo probe >> "{tmp_path / "idle-probes.log"}"; echo 0 ;;\n'
         '  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "fake gpu, 0, 0, 0" ;;\nesac\n',
     )
+    # the 1-minute load the scripts wait on and log: a quiet machine unless a test says otherwise
+    loadavg = tmp_path / "loadavg"
+    loadavg.write_text(LOADAVG_QUIET, encoding="utf-8")
     (configs / "guards" / "g.json").write_text(json.dumps({"name": "g", "n_predict": 8}), encoding="utf-8")
     write_jsonl(work / "data" / "items.jsonl", item_records("d", 6))
     write_jsonl(work / "data" / "cost.jsonl", item_records("jbb", 3))
@@ -93,6 +101,8 @@ def workspace(tmp_path):
         "DTG_IDLE_SECONDS": "0",
         "DTG_GPU_PROBES": "1",
         "DTG_GPU_PROBE_INTERVAL": "0",
+        "DTG_LOADAVG_FILE": str(loadavg),
+        "DTG_CPU_IDLE_RETRY": "0.1",
         "DTG_SERVER_IMAGE": "fake-image",
         "FAKE_DOCKER_STATE": str(tmp_path / "docker-state"),
     }
@@ -102,6 +112,7 @@ def workspace(tmp_path):
         "work": work,
         "configs": configs,
         "env": env,
+        "loadavg": loadavg,
         "tmp": tmp_path,
         "llama_server": str(bin_dir / "llama-server"),
     }
@@ -177,6 +188,60 @@ def test_guard_measurement_waits_for_an_idle_gpu_before_the_idle_window_and_each
     assert result.returncode == 0, result.stdout + result.stderr
     # the idle window, four cost phases and two throughput phases
     assert idle_probes(workspace) == 7
+
+
+def phase_marks(run):
+    """The marks of phases.csv as {name: last time}."""
+    pairs = (line.split(",") for line in (run / "phases.csv").read_text(encoding="utf-8").splitlines())
+    return {name: float(moment) for name, moment in pairs}
+
+
+def test_measurement_waits_for_a_quiet_cpu_before_the_idle_window_and_each_timed_phase(workspace):
+    work, loadavg = workspace["work"], workspace["loadavg"]
+    loadavg.write_text(LOADAVG_BUSY, encoding="utf-8")
+    workspace["env"].update(DTG_STAGES="cost", DTG_LLAMA_SERVER=workspace["llama_server"])
+    calm_at = []
+
+    def calm_down():
+        time.sleep(1.5)
+        calm_at.append(time.time())
+        loadavg.write_text(LOADAVG_QUIET, encoding="utf-8")
+
+    calmer = threading.Thread(target=calm_down)
+    calmer.start()
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    calmer.join()
+    assert result.returncode == 0, result.stdout + result.stderr
+    marks = phase_marks(work / "results" / "g" / "Q8_0")
+    assert marks["idle_start"] >= calm_at[0]
+    # no probe of the GPU while the CPU was busy: one for the idle window and one for each of the four cost phases
+    assert idle_probes(workspace) == 5
+
+
+def test_a_cpu_that_never_calms_down_is_noted_in_the_warnings_and_the_run_goes_on(workspace):
+    work = workspace["work"]
+    workspace["env"].update(
+        DTG_STAGES="cost",
+        DTG_LLAMA_SERVER=workspace["llama_server"],
+        DTG_GPU_IDLE_ROUNDS="2",
+        DTG_CPU_IDLE_RETRY="0",
+    )
+    workspace["loadavg"].write_text(LOADAVG_BUSY, encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    warnings = (work / "results" / "g" / "Q8_0" / "warnings.txt").read_text(encoding="utf-8")
+    assert warnings.count("GPU or CPU in use by another process after 2 checks") == 5 and "load 3.00" in warnings
+    assert idle_probes(workspace) == 0
+
+
+def test_the_wait_for_the_cpu_is_off_when_the_exclusive_checks_are_off(workspace):
+    work = workspace["work"]
+    workspace["env"].update(DTG_STAGES="cost", DTG_LLAMA_SERVER=workspace["llama_server"], DTG_EXCLUSIVE_CHECK="0")
+    workspace["loadavg"].write_text("9.00 9.00 9.00 9/100 1234\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert idle_probes(workspace) == 5
+    assert not (work / "results" / "g" / "Q8_0" / "warnings.txt").exists()
 
 
 def test_native_script_starts_every_server_with_check_tensors_and_the_context_of_each_stage(workspace):

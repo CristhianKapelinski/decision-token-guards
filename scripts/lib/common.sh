@@ -25,11 +25,21 @@
 # DTG_GPU_IDLE_MAX_UTIL     utilization (percent) the GPU must stay under before a timed phase (default: 5)
 # DTG_GPU_PROBES            utilization samples per idle check (default: 10)
 # DTG_GPU_PROBE_INTERVAL    seconds between those samples (default: 1)
-# DTG_GPU_IDLE_ROUNDS       idle checks before giving up and noting it in warnings.txt (default: 60)
-# DTG_GPU_IDLE_RETRY        seconds between idle checks (default: 30)
+# DTG_GPU_IDLE_ROUNDS       idle checks, GPU and CPU together, before giving up and noting it in warnings.txt (default: 60)
+# DTG_GPU_IDLE_RETRY        seconds between idle checks when the GPU was busy (default: 30)
+# DTG_EXCLUSIVE_CHECK       1 makes the run wait for a quiet CPU, log what else uses the GPU and the CPU, and
+#                           refuse itself afterwards when it was not alone (dtguards exclusive); 0 turns that off
+#                           (default: 1)
+# DTG_CPU_IDLE_MAX_LOAD     1-minute load average the CPU must be under before the idle window and each timed
+#                           phase (default: 2); the run is refused above DTG_CPU_MAX_LOAD (default: 4, read by
+#                           dtguards exclusive), a looser limit because the load also moves while we measure
+# DTG_CPU_IDLE_RETRY        seconds between idle checks when the CPU was busy (default: 15)
+# DTG_LOADAVG_FILE          where the load average is read from (default: /proc/loadavg)
 #
 # A machine without nvidia-smi still runs: GPU sampling and the idle check are skipped and the run says so in
-# warnings.txt, so only the energy and memory columns are missing.
+# warnings.txt, so only the energy and memory columns are missing. The exclusive-use checks (CPU wait, process and
+# load logs, refusal) are skipped the same way, and when the server is not on the GPU (DTG_DOCKER_GPUS empty or
+# DTG_GPU_LAYERS 0): there the server itself is the load.
 
 DTG_REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 if [ -n "${DTG_PYTHON:-}" ]; then DTG=${DTG:-"$DTG_PYTHON -m dtguards"}; else DTG=${DTG:-dtguards}; fi
@@ -47,6 +57,10 @@ DTG_GPU_PROBES=${DTG_GPU_PROBES:-10}
 DTG_GPU_PROBE_INTERVAL=${DTG_GPU_PROBE_INTERVAL:-1}
 DTG_GPU_IDLE_ROUNDS=${DTG_GPU_IDLE_ROUNDS:-60}
 DTG_GPU_IDLE_RETRY=${DTG_GPU_IDLE_RETRY:-30}
+DTG_EXCLUSIVE_CHECK=${DTG_EXCLUSIVE_CHECK:-1}
+DTG_CPU_IDLE_MAX_LOAD=${DTG_CPU_IDLE_MAX_LOAD:-2}
+DTG_CPU_IDLE_RETRY=${DTG_CPU_IDLE_RETRY:-15}
+DTG_LOADAVG_FILE=${DTG_LOADAVG_FILE:-/proc/loadavg}
 export DTG_WORK_DIR DTG_CONFIG_DIR
 
 DATA_DIR=$DTG_WORK_DIR/data
@@ -56,6 +70,11 @@ GGUF_DIR=$DTG_WORK_DIR/gguf
 RESULTS_DIR=$DTG_WORK_DIR/results
 
 if command -v "$DTG_NVIDIA_SMI" >/dev/null 2>&1; then HAVE_GPU=1; else HAVE_GPU=0; fi
+# EXCLUSIVE=1: this run watches the machine and is refused when it was not alone (see DTG_EXCLUSIVE_CHECK above)
+EXCLUSIVE=0
+if [ "$DTG_EXCLUSIVE_CHECK" = 1 ] && [ "$HAVE_GPU" = 1 ] && [ -n "${DTG_DOCKER_GPUS-all}" ] && [ "${DTG_GPU_LAYERS:-999}" != 0 ]; then
+  EXCLUSIVE=1
+fi
 
 # mark NAME: append NAME and the wall-clock time to the phase table of the current run
 mark() { echo "$1,$(date +%s.%N)" >> "$RUN_DIR/phases.csv"; }
@@ -74,6 +93,9 @@ describe_gpu() {
   else
     echo "$DTG_NVIDIA_SMI not found: GPU sampling skipped" >> "$RUN_DIR/warnings.txt"
   fi
+  if [ "$EXCLUSIVE" = 0 ] && [ "$DTG_EXCLUSIVE_CHECK" = 1 ]; then
+    echo "exclusive-use checks skipped: they need nvidia-smi and a server on the GPU" >> "$RUN_DIR/warnings.txt"
+  fi
 }
 
 # start_gpu_sampler: sample memory, utilization and power into gpu.csv until stop_gpu_sampler
@@ -90,23 +112,36 @@ stop_gpu_sampler() {
   return 0
 }
 
-# wait_gpu_idle: before the idle window (the baseline of memory and energy) and before each timed phase, with our
+# cpu_idle: whether the 1-minute load average is under DTG_CPU_IDLE_MAX_LOAD (always, when the checks are off)
+cpu_idle() {
+  [ "$EXCLUSIVE" = 1 ] || return 0
+  local load
+  read -r load _ < "$DTG_LOADAVG_FILE" || return 0
+  awk -v current="$load" -v max="$DTG_CPU_IDLE_MAX_LOAD" 'BEGIN { exit !(current + 0 < max) }'
+}
+
+# wait_idle: before the idle window (the baseline of memory and energy) and before each timed phase, with our
 # server stopped or idle, the GPU must stay under DTG_GPU_IDLE_MAX_UTIL percent for DTG_GPU_PROBES seconds (a process
-# that only holds memory does not count).
+# that only holds memory does not count) and the CPU load average under DTG_CPU_IDLE_MAX_LOAD. Right after a
+# conversion the load still carries it, and the latency is measured at the client, so a busy CPU would move it.
 # After DTG_GPU_IDLE_ROUNDS checks it carries on and notes the other processes in warnings.txt, so the phase is
-# marked suspect in the analysis instead of the run being refused.
-wait_gpu_idle() {
+# marked suspect in the analysis; dtguards exclusive then refuses the run if the load or a process on the GPU got in.
+wait_idle() {
   [ "$HAVE_GPU" = 1 ] || return 0
   local round probe peak
   for round in $(seq 1 "$DTG_GPU_IDLE_ROUNDS"); do
-    peak=$(for probe in $(seq 1 "$DTG_GPU_PROBES"); do
-      "$DTG_NVIDIA_SMI" --query-gpu=utilization.gpu --format=csv,noheader,nounits
-      sleep "$DTG_GPU_PROBE_INTERVAL"
-    done | sort -n | tail -1)
-    [ "${peak:-0}" -le "$DTG_GPU_IDLE_MAX_UTIL" ] && return 0
-    sleep "$DTG_GPU_IDLE_RETRY"
+    if cpu_idle; then
+      peak=$(for probe in $(seq 1 "$DTG_GPU_PROBES"); do
+        "$DTG_NVIDIA_SMI" --query-gpu=utilization.gpu --format=csv,noheader,nounits
+        sleep "$DTG_GPU_PROBE_INTERVAL"
+      done | sort -n | tail -1)
+      [ "${peak:-0}" -le "$DTG_GPU_IDLE_MAX_UTIL" ] && return 0
+      sleep "$DTG_GPU_IDLE_RETRY"
+    else
+      sleep "$DTG_CPU_IDLE_RETRY"
+    fi
   done
-  echo "GPU in use by another process after $DTG_GPU_IDLE_ROUNDS checks: $("$DTG_NVIDIA_SMI" --query-compute-apps=pid,process_name --format=csv,noheader | tr '\n' ';')" >> "$RUN_DIR/warnings.txt"
+  echo "GPU or CPU in use by another process after $DTG_GPU_IDLE_ROUNDS checks: $("$DTG_NVIDIA_SMI" --query-compute-apps=pid,process_name --format=csv,noheader | tr '\n' ';') load $(cut -d' ' -f1 "$DTG_LOADAVG_FILE" 2>/dev/null)" >> "$RUN_DIR/warnings.txt"
 }
 
 # wait_for_server URL TICKS INTERVAL ALIVE_COMMAND...: 0 once /health answers ok; 1 if the server died or timed out

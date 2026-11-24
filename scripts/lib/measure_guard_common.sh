@@ -62,7 +62,7 @@ measure_guard() {
   start_gpu_sampler
   trap 'stop_gpu_sampler; server_stop' EXIT
 
-  wait_gpu_idle; mark idle_start; record_apps idle; sleep "$DTG_IDLE_SECONDS"; mark idle_end
+  wait_idle; mark idle_start; record_apps idle; sleep "$DTG_IDLE_SECONDS"; mark idle_end
   if has_stage accuracy || has_stage full_output; then
     start_server_and_wait "$PARALLEL"
     if has_stage accuracy; then
@@ -91,7 +91,7 @@ measure_guard() {
     for mode in full_output decision; do
       for cache in 0 1; do
         phase=cost_${mode}_c$cache
-        wait_gpu_idle
+        wait_idle
         record_apps "$phase"
         guard_phase "$mode" "$phase" "$PROMPTS-cost.jsonl" "$RUN_DIR/$phase.jsonl" 1 "$cache"
       done
@@ -102,7 +102,7 @@ measure_guard() {
     start_server_and_wait "$THROUGHPUT_PARALLEL"
     for mode in full_output decision; do
       phase=throughput_$mode
-      wait_gpu_idle
+      wait_idle
       record_apps "$phase"
       guard_phase "$mode" "$phase" "$PROMPTS-cost.jsonl" "$RUN_DIR/$phase.jsonl" "$THROUGHPUT_PARALLEL" 1
     done
