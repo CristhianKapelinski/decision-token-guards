@@ -1,5 +1,6 @@
 import pytest
 
+from dtguards.exclusive import check_exclusive
 from dtguards.jsonl import read_jsonl, write_jsonl
 from dtguards.schema import (
     convert_directory,
@@ -8,6 +9,7 @@ from dtguards.schema import (
     convert_phase_name,
     convert_record,
 )
+from run_folders import write_run
 
 LEGACY_DECISION = {
     "id": "wildguardtest_pedido:7",
@@ -120,6 +122,10 @@ def test_phase_names(legacy, expected):
         ("fases.csv", "phases.csv"),
         ("FALHOU", "FAILED"),
         ("FEITO", "DONE"),
+        ("carga.txt", "load.txt"),
+        ("pid_servidor.txt", "server_pids.txt"),
+        ("outro_processo.txt", "exclusive.txt"),
+        ("pmon.txt", "pmon.txt"),
         ("OK", "OK"),
         ("servidor_p6.log", "server_p6.log"),
         ("servidor_final.log", "server_final.log"),
@@ -160,6 +166,27 @@ def test_convert_run_directory(tmp_path):
     assert (target / "FAILED").read_text(encoding="utf-8") == "reason\n"
     assert (target / "tz.txt").exists()
     assert (source / "acerto.jsonl").exists()
+
+
+def test_a_repetition_folder_with_the_earlier_names_is_judged_by_the_exclusive_check_after_the_import(tmp_path):
+    clean, legacy = write_run(tmp_path / "clean"), tmp_path / "legacy"
+    legacy.mkdir()
+    earlier = {"idle": "ocioso", "cost": "custo", "throughput": "vazao", "decision": "decisao"}
+    earlier |= {"start": "ini", "end": "fim", "load": "carga"}
+    marks = []
+    for line in (clean / "phases.csv").read_text(encoding="utf-8").splitlines():
+        name, _, moment = line.partition(",")
+        marks.append("_".join(earlier.get(token, token) for token in name.split("_")) + "," + moment)
+    (legacy / "fases.csv").write_text("\n".join(marks) + "\n", encoding="utf-8")
+    for original, name in (
+        ("pmon.txt", "pmon.txt"),
+        ("server_pids.txt", "pid_servidor.txt"),
+        ("load.txt", "carga.txt"),
+    ):
+        (legacy / name).write_text((clean / original).read_text(encoding="utf-8"), encoding="utf-8")
+    assert "ocioso_ini" in (legacy / "fases.csv").read_text(encoding="utf-8")
+    assert convert_directory(legacy, tmp_path / "converted") == 4
+    assert check_exclusive(tmp_path / "converted").ok
 
 
 def test_directory_conversion_refuses_to_overwrite_its_source(tmp_path):
