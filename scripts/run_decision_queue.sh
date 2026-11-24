@@ -24,6 +24,8 @@
 set -u
 # shellcheck source=lib/common.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/decision_common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/decision_common.sh"
 QUEUE=${1:-$DTG_CONFIG_DIR/decision_local.tsv}
 IMAGE=${DTG_SERVER_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda}
 CONTEXT=${DTG_DECISION_CONTEXT:-4096}
@@ -70,18 +72,7 @@ while read -r name repo revision precisions prefix <&3; do
     started=1
     for index in 0 1 2; do
       phase=${PHASES[$index]} parallel=${CONCURRENCY[$index]} items=${INPUTS[$index]}
-      mark "load_p${parallel}_start"
-      docker_server "$CONTAINER" "$IMAGE" "$gguf" "$CONTEXT" "$parallel" -b "$UBATCH" -ub "$UBATCH"
-      ok=0
-      wait_for_server "http://127.0.0.1:$DTG_SERVER_PORT" "$DTG_SERVER_WAIT_TICKS" "$DTG_SERVER_WAIT_INTERVAL" \
-        container_running "$CONTAINER" && ok=1
-      mark "load_p${parallel}_end"
-      docker logs "$CONTAINER" > "$RUN_DIR/server_p$parallel.log" 2>&1
-      if [ "$ok" != 1 ]; then
-        echo "server did not come up (parallel $parallel): $(grep -m3 ' E \|error' "$RUN_DIR/server_p$parallel.log" | tr '\n' ' ')" > "$RUN_DIR/FAILED"
-        started=0
-        break
-      fi
+      start_decision_server "$gguf" "$parallel" || { started=0; break; }
       # timed phases start on an idle GPU, as the guards' do; without the wait the cost phase began a second or two
       # after the accuracy phase, with the GPU still at full load
       [ "$phase" = accuracy ] || wait_gpu_idle
