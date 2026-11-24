@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 PREFIX = "DTG_"
+# 1-minute CPU load average above which a timed run is refused (DTG_CPU_MAX_LOAD). Measuring alone, a server on
+# the GPU leaves the load under 1; the scripts also wait for it to fall under 2 before each timed phase.
+MAX_CPU_LOAD = 4.0
 
 
 def _default_config_dir() -> Path:
@@ -53,6 +56,7 @@ class Settings:
     quantize_bin: str = "/app/llama-quantize"
     gguf_py: str = "/app/gguf-py"
     max_weight: float = 1e6
+    max_cpu_load: float = MAX_CPU_LOAD
 
     @property
     def hosted_decisions_url(self) -> str:
@@ -104,4 +108,5 @@ class Settings:
             quantize_bin=text("QUANTIZE_BIN", cls.quantize_bin),
             gguf_py=text("GGUF_PY", cls.gguf_py),
             max_weight=number("MAX_WEIGHT", cls.max_weight),
+            max_cpu_load=number("CPU_MAX_LOAD", cls.max_cpu_load),
         )

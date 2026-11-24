@@ -89,6 +89,18 @@ def _check(args: argparse.Namespace, settings: Settings) -> int:
     return 0 if result.ok else 1
 
 
+def _exclusive(args: argparse.Namespace, settings: Settings) -> int:
+    from dtguards.check import write_marker
+    from dtguards.exclusive import REPORT_FILE, check_exclusive
+
+    result = check_exclusive(args.folder, max_load=settings.max_cpu_load)
+    (args.folder / REPORT_FILE).write_text(result.summary() + "\n", encoding="utf-8")
+    if not result.ok:
+        write_marker(args.folder, result)
+    print(result.summary())
+    return 0 if result.ok else 1
+
+
 def _download(args: argparse.Namespace, settings: Settings) -> int:
     from dtguards.hub import DATASETS, MODELS, download
 
@@ -284,6 +296,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub = command("check", "decide whether a measured run counts as done (writes OK or FAILED)", _check)
     sub.add_argument("folder", type=Path)
     sub.add_argument("phases", nargs="+", metavar="PHASE=INPUT_JSONL")
+
+    sub = command(
+        "exclusive",
+        "refuse a run (writes FAILED) in which another process used the GPU or the CPU load was high in a timed window",
+        _exclusive,
+    )
+    sub.add_argument("folder", type=Path)
 
     command("quota", "free-model calls left today on the router", _quota)
 

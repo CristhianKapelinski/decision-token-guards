@@ -20,6 +20,7 @@ COMMANDS = [
     ["decision", "run"],
     ["decision", "reclassify"],
     ["check"],
+    ["exclusive"],
     ["quota"],
     ["summary"],
     ["schema", "convert"],
