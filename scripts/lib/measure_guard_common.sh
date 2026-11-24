@@ -14,16 +14,20 @@
 #   DTG_THROUGHPUT_CONTEXT   context per request in the throughput stage (default: 4096; run_guard_queue.sh takes
 #                            the "throughput_context" of the guard config when it has one)
 #   DTG_THROUGHPUT_PARALLEL  requests in parallel in the throughput stage (default: 8)
-# Output goes to results/<guard>/<precision>/: one <phase>.jsonl per phase, phases.csv, gpu.csv (nvidia-smi
-# every DTG_GPU_SAMPLE_MS), apps.csv (processes on the GPU at the start of each phase; another process
-# invalidates the phase), server_p<N>.log, image.txt and OK or FAILED from `dtguards check`.
+#   DTG_RUN_DIR              the run folder (default: results/<guard>/<precision>; repeat_timing.sh gives each
+#                            repetition its own)
+# Output goes to the run folder: one <phase>.jsonl per phase, phases.csv, gpu.csv (nvidia-smi every
+# DTG_GPU_SAMPLE_MS), apps.csv (processes on the GPU at the start of each phase), pmon.txt, load.txt and
+# server_pids.txt (what else used the GPU and the CPU, and which processes were our servers), server_p<N>.log,
+# image.txt, exclusive.txt, and OK or FAILED. The run is refused (FAILED) when another process used the GPU or the CPU
+# load was high in the idle window or a timed phase (see dtguards exclusive), and otherwise checked by `dtguards check`.
 
 STAGES=${DTG_STAGES:-accuracy,full_output,cost}
 PARALLEL=${DTG_PARALLEL:-4}
 CONTEXT=${DTG_CONTEXT:-8192}
 THROUGHPUT_CONTEXT=${DTG_THROUGHPUT_CONTEXT:-4096}
 THROUGHPUT_PARALLEL=${DTG_THROUGHPUT_PARALLEL:-8}
-RUN_DIR=$RESULTS_DIR/$NAME/$QUANT
+RUN_DIR=${DTG_RUN_DIR:-$RESULTS_DIR/$NAME/$QUANT}
 URL=http://127.0.0.1:$DTG_SERVER_PORT
 CONFIG=$DTG_CONFIG_DIR/guards/$NAME.json
 PROMPTS=$PROMPTS_DIR/$NAME

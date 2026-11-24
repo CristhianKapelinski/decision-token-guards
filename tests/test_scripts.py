@@ -1,5 +1,6 @@
 """Run the measurement scripts end to end against local stand-ins for docker, llama-server and the router."""
 
+import hashlib
 import json
 import os
 import socket
@@ -655,6 +656,113 @@ def test_decision_queue_measures_three_phases_and_deletes_the_file(workspace):
     assert not list((workspace["tmp"] / "docker-state").glob("*.pid"))
     # an idle GPU before the idle window and before the cost and throughput phases, as for the guards
     assert idle_probes(workspace) == 3
+
+
+TIMED_GUARD_PHASES = {
+    "cost_full_output_c0": 3,
+    "cost_full_output_c1": 3,
+    "cost_decision_c0": 3,
+    "cost_decision_c1": 3,
+}
+
+
+def repeat(workspace, kind, name, quant, number=1, **env):
+    """Run scripts/repeat_timing.sh on a weights file that the fakes accept; returns (result, repetition folder)."""
+    work = workspace["work"]
+    gguf = work / "gguf" / name / f"{name}-{quant}.gguf"
+    gguf.parent.mkdir(parents=True, exist_ok=True)
+    gguf.write_bytes(b"weights")
+    workspace["env"].update({"DTG_REPETITION": str(number), **env})
+    result = run_script(workspace, SCRIPTS / "repeat_timing.sh", kind, name, quant, gguf)
+    return result, work / "repetitions" / name / quant / f"r{number:02d}"
+
+
+@pytest.mark.parametrize("backend", ["container", "local binary"])
+def test_a_guard_repetition_measures_only_the_timed_phases_in_its_own_folder(workspace, backend):
+    if backend == "local binary":
+        workspace["env"]["DTG_LLAMA_SERVER"] = workspace["llama_server"]
+    result, run = repeat(workspace, "guard", "g", "Q8_0", number=3)
+    assert result.returncode == 0 and "MODEL-DONE g Q8_0" in result.stdout, result.stdout + result.stderr
+    assert run.name == "r03"
+    assert record_counts(run) == {**TIMED_GUARD_PHASES, "throughput_full_output": 3, "throughput_decision": 3}
+    assert (run / "OK").exists()
+    assert (run / "sha256.txt").read_text(encoding="utf-8").split()[0] == hashlib.sha256(b"weights").hexdigest()
+    assert (run / "exclusive.txt").read_text(encoding="utf-8").startswith("OK | ")
+    marks = phase_marks(run)
+    for expected in ("idle_start", "load_p1_start", "load_p8_end", "cost_decision_c1_end", "throughput_decision_end"):
+        assert expected in marks, expected
+    assert not any(name.startswith(("accuracy", "full_output")) for name in marks)
+    assert sorted(server_pids(run)) == ["p1", "p8"]
+    assert not (workspace["work"] / "results").exists()
+    assert (docker_calls(workspace) == "") is (backend == "local binary")
+    # an idle machine before the idle window and before each of the six timed phases
+    assert idle_probes(workspace) == 7
+
+
+def test_a_guard_repetition_at_another_precision_has_no_throughput_phase(workspace):
+    result, run = repeat(workspace, "guard", "g", "Q4_K_M")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert record_counts(run) == TIMED_GUARD_PHASES and (run / "OK").exists()
+    assert sorted(server_pids(run)) == ["p1"]
+
+
+def test_a_guard_repetition_takes_the_contexts_from_the_guard_config(workspace):
+    configs = workspace["configs"]
+    (configs / "guards" / "g.json").write_text(
+        json.dumps({"name": "g", "n_predict": 8, "context": 2048, "throughput_context": 1024}), encoding="utf-8"
+    )
+    result, _ = repeat(workspace, "guard", "g", "Q8_0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = [line for line in docker_calls(workspace).splitlines() if line.startswith("run -d")]
+    assert [line.split(" -c ")[1].split(" --host")[0] for line in launches] == [
+        "2048 --parallel 1",
+        "8192 --parallel 8",
+    ]
+
+
+def test_a_decision_model_repetition_measures_only_the_cost_phase(workspace):
+    result, run = repeat(workspace, "decision", "dm", "Q8_0", number=2)
+    assert result.returncode == 0 and "MODEL-DONE dm Q8_0" in result.stdout, result.stdout + result.stderr
+    assert record_counts(run) == {"cost_decision": 3} and (run / "OK").exists()
+    assert (run / "exclusive.txt").read_text(encoding="utf-8").startswith("OK | ")
+    launches = [line for line in docker_calls(workspace).splitlines() if line.startswith("run -d")]
+    assert len(launches) == 1 and "-b 3072 -ub 3072" in launches[0] and "--parallel 1" in launches[0]
+    assert sorted(server_pids(run)) == ["p1"] and not list((workspace["tmp"] / "docker-state").glob("*.pid"))
+    assert idle_probes(workspace) == 2
+
+
+def test_each_repetition_has_its_own_folder_and_a_finished_one_is_not_measured_again(workspace):
+    first, run_one = repeat(workspace, "guard", "g", "Q4_K_M", number=1)
+    launches = docker_calls(workspace).count("run -d")
+    second, run_two = repeat(workspace, "guard", "g", "Q4_K_M", number=2)
+    assert first.returncode == second.returncode == 0 and run_one != run_two
+    assert (run_one / "OK").exists() and (run_two / "OK").exists()
+    assert phase_marks(run_two)["idle_start"] > phase_marks(run_one)["end"]
+    assert docker_calls(workspace).count("run -d") == 2 * launches
+    again, _ = repeat(workspace, "guard", "g", "Q4_K_M", number=1)
+    assert "already measured: g Q4_K_M r01" in again.stdout
+    assert docker_calls(workspace).count("run -d") == 2 * launches
+
+
+def test_a_repetition_with_another_process_on_the_gpu_is_refused_and_keeps_its_records(workspace):
+    result, run = repeat(workspace, "guard", "g", "Q4_K_M", FAKE_PMON_OTHER="777")
+    assert result.returncode == 1 and not (run / "OK").exists()
+    assert "another process used the GPU" in (run / "FAILED").read_text(encoding="utf-8")
+    assert record_counts(run) == TIMED_GUARD_PHASES
+
+
+def test_a_decision_repetition_with_a_high_cpu_load_is_refused(workspace):
+    workspace["loadavg"].write_text("5.00 4.00 3.00 6/100 1234\n", encoding="utf-8")
+    result, run = repeat(workspace, "decision", "dm", "Q8_0", DTG_GPU_IDLE_ROUNDS="1")
+    assert result.returncode == 1 and "MODEL-FAILED dm Q8_0" in result.stdout and not (run / "OK").exists()
+    assert "CPU load 5.0 above 4.0" in (run / "FAILED").read_text(encoding="utf-8")
+
+
+def test_a_repetition_needs_a_kind_and_a_number(workspace):
+    result, _ = repeat(workspace, "model", "g", "Q8_0")
+    assert result.returncode == 2 and "usage:" in result.stderr
+    result, _ = repeat(workspace, "guard", "g", "Q8_0", DTG_REPETITION="x")
+    assert result.returncode == 2 and "usage:" in result.stderr
 
 
 def test_hosted_queue_runs_paid_and_free_models(workspace):
