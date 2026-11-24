@@ -21,6 +21,7 @@ CONTAINER=guard-$NAME-$QUANT
 
 server_start() { docker_server "$CONTAINER" "$IMAGE" "$GGUF" "$CONTEXT" "$1"; }
 server_alive() { container_running "$CONTAINER"; }
+server_pid() { container_pid "$CONTAINER"; }
 server_stop() { docker rm -f "$CONTAINER" >/dev/null 2>&1; }
 server_collect_log() {
   if [ "$1" = final ]; then docker logs "$CONTAINER" >> "$RUN_DIR/server_final.log" 2>&1

@@ -1,8 +1,8 @@
 """A stand-in for the ``docker`` command, enough for the measurement scripts.
 
 ``docker run -d --name N ... -p 127.0.0.1:PORT:8080 IMAGE ...`` starts ``fake_llama.py`` on PORT, ``docker ps``
-reports whether it is alive, ``docker logs`` prints its log and ``docker rm -f`` stops it. State lives in the
-folder named by ``FAKE_DOCKER_STATE``. Every call is appended to ``calls.log`` there.
+reports whether it is alive, ``docker logs`` prints its log, ``docker inspect`` its pid and ``docker rm -f`` stops
+it. State lives in the folder named by ``FAKE_DOCKER_STATE``. Every call is appended to ``calls.log`` there.
 """
 
 from __future__ import annotations
@@ -40,6 +40,9 @@ def main(args: list[str]) -> int:
     command = args[0]
     if command == "image":
         print("sha256:fake 2026-01-01T00:00:00Z []")
+    elif command == "inspect":  # docker inspect -f '{{.State.Pid}}' NAME: the pid of the container's main process
+        pid_file = STATE / f"{args[-1]}.pid"
+        print(pid_file.read_text() if pid_file.exists() else "0")
     elif command == "run" and "-d" not in args:
         pass  # a one-shot container such as the conversion: only the call is recorded, in calls.log
     elif command == "run":

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from dtguards.exclusive import read_pmon
 from dtguards.jsonl import read_jsonl, write_jsonl
 from fake_llama import FakeLlama
 
@@ -72,12 +73,10 @@ def workspace(tmp_path):
         folder.mkdir(parents=True)
     make_executable(bin_dir / "docker", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_docker.py"}" "$@"\n')
     make_executable(bin_dir / "llama-server", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_llama.py"}" "$@"\n')
-    # the idle probe (utilization alone) is logged, so a test can count the waits for an idle GPU
+    # the idle probe (utilization alone) is logged, so a test can count the waits for an idle GPU; pmon lists our
+    # fake servers (and, when a test asks, another process)
     make_executable(
-        bin_dir / "nvidia-smi",
-        '#!/bin/sh\ncase "$*" in\n'
-        f'  *--query-gpu=utilization.gpu\\ *) echo probe >> "{tmp_path / "idle-probes.log"}"; echo 0 ;;\n'
-        '  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "fake gpu, 0, 0, 0" ;;\nesac\n',
+        bin_dir / "nvidia-smi", f'#!/bin/sh\nexec "{sys.executable}" "{TESTS / "fake_nvidia_smi.py"}" "$@"\n'
     )
     # the 1-minute load the scripts wait on and log: a quiet machine unless a test says otherwise
     loadavg = tmp_path / "loadavg"
@@ -89,8 +88,10 @@ def workspace(tmp_path):
     write_jsonl(work / "prompts" / "g.jsonl", prompt_records("d", 6))
     write_jsonl(work / "prompts" / "g-full_output.jsonl", prompt_records("d", 3))
     write_jsonl(work / "prompts" / "g-cost.jsonl", prompt_records("jbb", 3))
+    # nothing of the developer's own DTG_* settings or fake switches reaches the scripts
+    inherited = {name: value for name, value in os.environ.items() if not name.startswith(("DTG", "FAKE_"))}
     env = {
-        **os.environ,
+        **inherited,
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "DTG": f"{sys.executable} -m dtguards",
         "DTG_WORK_DIR": str(work),
@@ -103,11 +104,12 @@ def workspace(tmp_path):
         "DTG_GPU_PROBE_INTERVAL": "0",
         "DTG_LOADAVG_FILE": str(loadavg),
         "DTG_CPU_IDLE_RETRY": "0.1",
+        "DTG_LOAD_SAMPLE_SECONDS": "0.5",
+        "DTG_MONITOR_TAIL_SECONDS": "0",
         "DTG_SERVER_IMAGE": "fake-image",
         "FAKE_DOCKER_STATE": str(tmp_path / "docker-state"),
+        "FAKE_SMI_PROBE_LOG": str(tmp_path / "idle-probes.log"),
     }
-    for inherited in ("DTG_TEMPLATE_DATE", "DTG_LLAMA_SERVER", "DTG_PYTHON", "DTG_NVIDIA_SMI", "DTG_CONVERT_PYTHON"):
-        env.pop(inherited, None)
     return {
         "work": work,
         "configs": configs,
@@ -194,6 +196,56 @@ def phase_marks(run):
     """The marks of phases.csv as {name: last time}."""
     pairs = (line.split(",") for line in (run / "phases.csv").read_text(encoding="utf-8").splitlines())
     return {name: float(moment) for name, moment in pairs}
+
+
+def server_pids(run):
+    """{label: pid} of server_pids.txt."""
+    rows = (line.split() for line in (run / "server_pids.txt").read_text(encoding="utf-8").splitlines())
+    return {label: int(pid) for label, pid in rows}
+
+
+@pytest.mark.parametrize("script", ["measure_guard.sh", "measure_guard_native.sh"])
+def test_a_run_logs_the_gpu_processes_and_the_cpu_load_and_records_the_pid_of_each_server(workspace, script):
+    work = workspace["work"]
+    workspace["env"].update(DTG_STAGES="cost,throughput", DTG_LLAMA_SERVER=workspace["llama_server"])
+    if script == "measure_guard.sh":
+        workspace["env"].pop("DTG_LLAMA_SERVER")
+    result = run_script(workspace, SCRIPTS / script, "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "g" / "Q8_0"
+    pids = server_pids(run)
+    assert sorted(pids) == ["p1", "p8"] and pids["p1"] != pids["p8"] and min(pids.values()) > 1
+    working = {pid for _, pid, sm in read_pmon(run) if sm}
+    assert working == set(pids.values())
+    loads = [line.split() for line in (run / "load.txt").read_text(encoding="utf-8").splitlines()]
+    assert len(loads) >= 2 and all(float(row[0]) > 1e9 and row[1] == "0.10" for row in loads)
+
+
+def test_the_decision_queue_logs_the_gpu_processes_and_the_cpu_load_and_records_the_pid_of_each_server(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    (work / "gguf" / "dm").mkdir()
+    (work / "gguf" / "dm" / "dm-Q8_0.gguf").write_bytes(b"weights")
+    queue = configs / "decision_local.tsv"
+    queue.write_text("dm\t-\t-\tQ8_0\tdm-\n", encoding="utf-8")
+    result = run_script(workspace, SCRIPTS / "run_decision_queue.sh", queue)
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "dm" / "Q8_0"
+    pids = server_pids(run)
+    assert sorted(pids) == ["p1", "p6", "p8"]
+    assert {pid for _, pid, sm in read_pmon(run) if sm} == set(pids.values())
+    assert (run / "load.txt").read_text(encoding="utf-8").strip()
+
+
+def test_a_run_without_nvidia_smi_does_not_log_the_machine(workspace):
+    work = workspace["work"]
+    workspace["env"].update(
+        DTG_NVIDIA_SMI="no-such-nvidia-smi", DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="cost"
+    )
+    result = run_script(workspace, SCRIPTS / "measure_guard_native.sh", "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = work / "results" / "g" / "Q8_0"
+    assert not any((run / name).exists() for name in ("pmon.txt", "load.txt", "server_pids.txt"))
+    assert "exclusive-use checks skipped" in (run / "warnings.txt").read_text(encoding="utf-8")
 
 
 def test_measurement_waits_for_a_quiet_cpu_before_the_idle_window_and_each_timed_phase(workspace):
@@ -307,7 +359,8 @@ def test_the_gpu_is_read_through_the_configured_nvidia_smi(workspace):
     log = workspace["tmp"] / "smi.log"
     smi = make_executable(
         workspace["tmp"] / "bin" / "smi-wrapper",
-        f'#!/bin/sh\necho "$@" >> "{log}"\ncase "$*" in\n  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "wrapped gpu, 0, 0, 0" ;;\nesac\n',
+        f'#!/bin/sh\necho "$@" >> "{log}"\ncase "$*" in\n  pmon*) exec "{sys.executable}" "{TESTS / "fake_nvidia_smi.py"}" "$@" ;;\n'
+        '  *utilization.gpu*) echo 0 ;;\n  *compute-apps*) ;;\n  *) echo "wrapped gpu, 0, 0, 0" ;;\nesac\n',
     )
     workspace["env"].update(
         DTG_NVIDIA_SMI=str(smi), DTG_LLAMA_SERVER=workspace["llama_server"], DTG_STAGES="accuracy,cost"
@@ -317,7 +370,13 @@ def test_the_gpu_is_read_through_the_configured_nvidia_smi(workspace):
     run = work / "results" / "g" / "Q8_0"
     assert (run / "gpu_info.txt").read_text(encoding="utf-8").strip() == "wrapped gpu, 0, 0, 0"
     calls = log.read_text(encoding="utf-8")
-    for query in ("--query-gpu=name", "--query-gpu=timestamp", "--query-gpu=utilization.gpu", "--query-compute-apps"):
+    for query in (
+        "--query-gpu=name",
+        "--query-gpu=timestamp",
+        "--query-gpu=utilization.gpu",
+        "--query-compute-apps",
+        "pmon -s u",
+    ):
         assert query in calls, query
     assert "fake gpu" not in (run / "gpu_info.txt").read_text(encoding="utf-8")
 

@@ -35,6 +35,8 @@
 #                           dtguards exclusive), a looser limit because the load also moves while we measure
 # DTG_CPU_IDLE_RETRY        seconds between idle checks when the CPU was busy (default: 15)
 # DTG_LOADAVG_FILE          where the load average is read from (default: /proc/loadavg)
+# DTG_LOAD_SAMPLE_SECONDS   seconds between the load samples written to load.txt (default: 5)
+# DTG_MONITOR_TAIL_SECONDS  seconds the logs keep running after the last phase, so they cover its end (default: 2)
 #
 # A machine without nvidia-smi still runs: GPU sampling and the idle check are skipped and the run says so in
 # warnings.txt, so only the energy and memory columns are missing. The exclusive-use checks (CPU wait, process and
@@ -61,6 +63,8 @@ DTG_EXCLUSIVE_CHECK=${DTG_EXCLUSIVE_CHECK:-1}
 DTG_CPU_IDLE_MAX_LOAD=${DTG_CPU_IDLE_MAX_LOAD:-2}
 DTG_CPU_IDLE_RETRY=${DTG_CPU_IDLE_RETRY:-15}
 DTG_LOADAVG_FILE=${DTG_LOADAVG_FILE:-/proc/loadavg}
+DTG_LOAD_SAMPLE_SECONDS=${DTG_LOAD_SAMPLE_SECONDS:-5}
+DTG_MONITOR_TAIL_SECONDS=${DTG_MONITOR_TAIL_SECONDS:-2}
 export DTG_WORK_DIR DTG_CONFIG_DIR
 
 DATA_DIR=$DTG_WORK_DIR/data
@@ -112,6 +116,44 @@ stop_gpu_sampler() {
   return 0
 }
 
+# sample_load: one line of load.txt, "<epoch> <1-minute load> <pid> <%cpu> <command>" of the busiest process, so a
+# refusal can name who loaded the machine
+sample_load() {
+  local load
+  read -r load _ < "$DTG_LOADAVG_FILE" || return 0
+  echo "$(date +%s) $load $(top -bn1 -o %CPU 2>/dev/null | sed -n 8p | awk '{print $1, $9, $12}')"
+}
+
+# start_monitors: until stop_monitors, log everything else that uses the machine, for dtguards exclusive: nvidia-smi
+# pmon (one line per second and process on the GPU, which the idle check by utilization alone does not keep) into
+# pmon.txt, and the load average (every DTG_LOAD_SAMPLE_SECONDS) into load.txt. The load is logged because a model
+# server of another user can fill the processor while the GPU stays nearly idle, which pmon does not show.
+PMON_PID=""
+LOAD_PID=""
+start_monitors() {
+  [ "$EXCLUSIVE" = 1 ] || return 0
+  "$DTG_NVIDIA_SMI" pmon -s u -d 1 -o DT >> "$RUN_DIR/pmon.txt" 2>&1 &
+  PMON_PID=$!
+  while :; do sample_load; sleep "$DTG_LOAD_SAMPLE_SECONDS"; done >> "$RUN_DIR/load.txt" 2>&1 &
+  LOAD_PID=$!
+}
+stop_monitors() {
+  [ -n "$PMON_PID$LOAD_PID" ] || return 0
+  sleep "$DTG_MONITOR_TAIL_SECONDS"
+  sample_load >> "$RUN_DIR/load.txt"
+  kill "$PMON_PID" "$LOAD_PID" 2>/dev/null
+  PMON_PID=""
+  LOAD_PID=""
+  return 0
+}
+
+# record_server_pid LABEL PID: the host pid of a server we started, which dtguards exclusive needs to tell our server
+# from the other processes on the GPU
+record_server_pid() {
+  [ "$EXCLUSIVE" = 1 ] || return 0
+  echo "$1 $2" >> "$RUN_DIR/server_pids.txt"
+}
+
 # cpu_idle: whether the 1-minute load average is under DTG_CPU_IDLE_MAX_LOAD (always, when the checks are off)
 cpu_idle() {
   [ "$EXCLUSIVE" = 1 ] || return 0
@@ -159,6 +201,9 @@ wait_for_server() {
 
 # container_running NAME
 container_running() { [ -n "$(docker ps -q -f "name=^$1\$")" ]; }
+
+# container_pid NAME: the host pid of the main process of a container, the one nvidia-smi pmon shows
+container_pid() { docker inspect -f '{{.State.Pid}}' "$1" 2>/dev/null; }
 
 # server_args CONTEXT PARALLEL [EXTRA llama-server ARGS...]: the llama-server arguments every launch shares, in the
 # array SERVER_ARGS: all layers on the GPU (DTG_GPU_LAYERS), --check-tensors (the server checks every tensor for

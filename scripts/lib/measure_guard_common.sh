@@ -1,7 +1,7 @@
 #!/bin/bash
 # The measurement flow shared by measure_guard.sh (Docker server) and measure_guard_native.sh (local binary);
-# sourced after lib/common.sh. The caller defines server_start PARALLEL, server_alive, server_stop and
-# server_collect_log PARALLEL, and sets NAME, QUANT and GGUF.
+# sourced after lib/common.sh. The caller defines server_start PARALLEL, server_alive, server_stop, server_pid (the
+# host pid of the server) and server_collect_log PARALLEL, and sets NAME, QUANT and GGUF.
 #
 # Stages (DTG_STAGES, comma separated; default accuracy,full_output,cost):
 #   accuracy     decision-token read on every item, DTG_PARALLEL requests in parallel, no prompt cache
@@ -46,6 +46,7 @@ start_server_and_wait() {
   server_start "$1"
   wait_for_server "$URL" "$DTG_SERVER_WAIT_TICKS" "$DTG_SERVER_WAIT_INTERVAL" server_alive && ok=1
   mark "load_p$1_end"
+  record_server_pid "p$1" "$(server_pid)"
   server_collect_log "$1"
   if [ "$ok" != 1 ]; then
     echo "server did not come up (parallel $1): $(grep -m3 ' E \|error' "$RUN_DIR/server_p$1.log" | tr '\n' ' ')" > "$RUN_DIR/FAILED"
@@ -60,7 +61,8 @@ measure_guard() {
   describe_gpu
   server_describe_image
   start_gpu_sampler
-  trap 'stop_gpu_sampler; server_stop' EXIT
+  start_monitors
+  trap 'stop_monitors; stop_gpu_sampler; server_stop' EXIT
 
   wait_idle; mark idle_start; record_apps idle; sleep "$DTG_IDLE_SECONDS"; mark idle_end
   if has_stage accuracy || has_stage full_output; then
@@ -109,6 +111,7 @@ measure_guard() {
   fi
   server_collect_log final
   mark end
+  stop_monitors
   check_measurement
 }
 

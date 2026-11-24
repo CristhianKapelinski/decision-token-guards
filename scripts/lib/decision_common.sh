@@ -12,6 +12,7 @@ start_decision_server() {
   wait_for_server "http://127.0.0.1:$DTG_SERVER_PORT" "$DTG_SERVER_WAIT_TICKS" "$DTG_SERVER_WAIT_INTERVAL" \
     container_running "$CONTAINER" && ok=1
   mark "load_p${parallel}_end"
+  record_server_pid "p$parallel" "$(container_pid "$CONTAINER")"
   docker logs "$CONTAINER" > "$RUN_DIR/server_p$parallel.log" 2>&1
   if [ "$ok" != 1 ]; then
     echo "server did not come up (parallel $parallel): $(grep -m3 ' E \|error' "$RUN_DIR/server_p$parallel.log" | tr '\n' ' ')" > "$RUN_DIR/FAILED"

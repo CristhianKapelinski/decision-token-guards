@@ -41,7 +41,7 @@ INPUTS=("$DATA_DIR/items.jsonl" "$DATA_DIR/cost.jsonl" "$DATA_DIR/cost.jsonl")
 mkdir -p "$RESULTS_DIR" "$GGUF_DIR"
 CONTAINER=""
 # an interrupted queue leaves neither the GPU sampler nor the server running
-trap 'stop_gpu_sampler; [ -n "$CONTAINER" ] && docker rm -f "$CONTAINER" >/dev/null 2>&1' EXIT
+trap 'stop_monitors; stop_gpu_sampler; [ -n "$CONTAINER" ] && docker rm -f "$CONTAINER" >/dev/null 2>&1' EXIT
 
 precision_done() {
   [ -f "$1/OK" ] && { [ ! -f "$LATE_ITEMS" ] || [ -f "$1/late/OK" ]; }
@@ -68,6 +68,7 @@ while read -r name repo revision precisions prefix <&3; do
     describe_gpu
     docker image inspect "$IMAGE" --format '{{.Id}} {{.Created}} {{json .RepoDigests}}' > "$RUN_DIR/image.txt"
     start_gpu_sampler
+    start_monitors
     wait_idle; mark idle_start; sleep "$DTG_IDLE_SECONDS"; mark idle_end
     started=1
     for index in 0 1 2; do
@@ -92,6 +93,7 @@ while read -r name repo revision precisions prefix <&3; do
     CONTAINER=""
     stop_gpu_sampler
     mark end
+    stop_monitors
     if [ "$started" = 1 ]; then
       if [ -d "$RUN_DIR/late" ]; then
         $DTG check "$RUN_DIR/late" "accuracy=$LATE_ITEMS" > /dev/null || echo "LATE-FAILED $name $quant"

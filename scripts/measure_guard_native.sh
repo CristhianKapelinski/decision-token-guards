@@ -25,6 +25,7 @@ server_start() {
   SERVER_PID=$!
 }
 server_alive() { kill -0 "$SERVER_PID" 2>/dev/null; }
+server_pid() { echo "$SERVER_PID"; }
 server_stop() {
   if [ -n "$SERVER_PID" ]; then
     kill "$SERVER_PID" 2>/dev/null
