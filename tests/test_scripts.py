@@ -293,6 +293,17 @@ def test_the_cpu_load_limit_can_be_raised(workspace):
     assert result.returncode == 0 and (run / "OK").exists(), result.stdout + result.stderr
 
 
+def test_a_clean_machine_is_not_refused_for_the_seconds_of_the_idle_window_before_any_process_is_on_the_gpu(workspace):
+    # no process is on the GPU until our server starts, after an idle window longer than the slack of the check
+    workspace["env"]["DTG_IDLE_SECONDS"] = "3"
+    result, run = measure_cost(workspace)
+    assert result.returncode == 0 and (run / "OK").exists(), result.stdout + result.stderr
+    marks = phase_marks(run)
+    assert marks["idle_end"] - marks["idle_start"] >= 3
+    first_server_line = min(moment for moment, pid, _ in read_pmon(run) if pid in server_pids(run).values())
+    assert first_server_line > marks["idle_end"] - 1
+
+
 def test_the_exclusive_checks_can_be_turned_off(workspace):
     workspace["env"].update(FAKE_PMON_OTHER="777", DTG_EXCLUSIVE_CHECK="0")
     result, run = measure_cost(workspace)
