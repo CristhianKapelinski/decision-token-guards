@@ -115,10 +115,12 @@ measure_guard() {
   check_measurement
 }
 
-# a precision counts as done only when every phase has one record per item, almost no errors and label mass
-# on the decision tokens (OK); the late items are checked on their own and never fail the main result
+# a precision counts as done only when it was alone on the machine (exclusive_check) and every phase has one record
+# per item, almost no errors and label mass on the decision tokens (OK); the late items are checked on their own and
+# never fail the main result
 check_measurement() {
   local phases=() phase
+  exclusive_check || { echo "MODEL-FAILED $NAME $QUANT"; exit 1; }
   has_stage accuracy && phases+=("accuracy=$PROMPTS.jsonl")
   has_stage full_output && [ -f "$PROMPTS-full_output.jsonl" ] && phases+=("full_output=$PROMPTS-full_output.jsonl")
   if has_stage cost; then

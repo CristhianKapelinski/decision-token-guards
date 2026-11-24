@@ -154,6 +154,16 @@ record_server_pid() {
   echo "$1 $2" >> "$RUN_DIR/server_pids.txt"
 }
 
+# exclusive_check: refuse the run when it was not alone on the machine. dtguards exclusive reads the logs after the
+# monitors stop, writes exclusive.txt and replaces OK with FAILED when another process used the GPU during the idle
+# window or a timed phase, the GPU log never saw our server, or the CPU load went above DTG_CPU_MAX_LOAD. Returns 1
+# when the run is refused.
+exclusive_check() {
+  [ "$EXCLUSIVE" = 1 ] || return 0
+  # shellcheck disable=SC2086
+  $DTG exclusive "$RUN_DIR" > /dev/null
+}
+
 # cpu_idle: whether the 1-minute load average is under DTG_CPU_IDLE_MAX_LOAD (always, when the checks are off)
 cpu_idle() {
   [ "$EXCLUSIVE" = 1 ] || return 0

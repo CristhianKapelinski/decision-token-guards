@@ -178,6 +178,7 @@ def test_native_script_measures_every_stage_and_checks_the_run(workspace):
     ):
         assert expected in phases, expected
     assert (run / "tz.txt").exists() and (run / "image.txt").exists() and (run / "gpu_info.txt").exists()
+    assert (run / "exclusive.txt").read_text(encoding="utf-8").startswith("OK | ")
     assert "accuracy" in (run / "apps.csv").read_text(encoding="utf-8")
 
 
@@ -246,6 +247,70 @@ def test_a_run_without_nvidia_smi_does_not_log_the_machine(workspace):
     run = work / "results" / "g" / "Q8_0"
     assert not any((run / name).exists() for name in ("pmon.txt", "load.txt", "server_pids.txt"))
     assert "exclusive-use checks skipped" in (run / "warnings.txt").read_text(encoding="utf-8")
+
+
+def measure_cost(workspace, script="measure_guard_native.sh"):
+    """Measure the cost phases of the guard g at Q8_0 and return the result and the run folder."""
+    work = workspace["work"]
+    workspace["env"].update(DTG_STAGES="cost", DTG_LLAMA_SERVER=workspace["llama_server"])
+    result = run_script(workspace, SCRIPTS / script, "g", "Q8_0", work / "gguf" / "g-Q8_0.gguf")
+    return result, work / "results" / "g" / "Q8_0"
+
+
+def test_a_run_with_another_process_on_the_gpu_is_refused(workspace):
+    workspace["env"]["FAKE_PMON_OTHER"] = "777"
+    result, run = measure_cost(workspace)
+    assert result.returncode == 1 and "MODEL-FAILED g Q8_0" in result.stdout
+    assert not (run / "OK").exists()
+    failed = (run / "FAILED").read_text(encoding="utf-8")
+    assert "idle: another process used the GPU (pid, sm%): [(777, 20)]" in failed
+    assert "cost_full_output_c0: another process used the GPU" in failed and "move this folder aside" in failed
+    assert (run / "exclusive.txt").read_text(encoding="utf-8").startswith("FAILED | idle: another process")
+    # the records themselves are still there: the refusal judges the run, it does not delete what was measured
+    assert record_counts(run)["cost_decision_c1"] == 3
+
+
+def test_a_run_whose_gpu_log_does_not_see_the_server_is_refused(workspace):
+    workspace["env"]["FAKE_PMON_BLIND"] = "1"
+    result, run = measure_cost(workspace)
+    assert result.returncode == 1 and not (run / "OK").exists()
+    assert "the GPU log is blind" in (run / "FAILED").read_text(encoding="utf-8")
+
+
+def test_a_run_with_a_high_cpu_load_is_refused_and_names_the_load(workspace):
+    workspace["loadavg"].write_text("5.00 4.00 3.00 6/100 1234\n", encoding="utf-8")
+    workspace["env"]["DTG_GPU_IDLE_ROUNDS"] = "1"  # do not wait for a CPU that stays busy
+    result, run = measure_cost(workspace)
+    assert result.returncode == 1 and not (run / "OK").exists()
+    assert "idle: CPU load 5.0 above 4.0" in (run / "FAILED").read_text(encoding="utf-8")
+
+
+def test_the_cpu_load_limit_can_be_raised(workspace):
+    workspace["loadavg"].write_text("5.00 4.00 3.00 6/100 1234\n", encoding="utf-8")
+    workspace["env"].update(DTG_GPU_IDLE_ROUNDS="1", DTG_CPU_MAX_LOAD="6")
+    result, run = measure_cost(workspace)
+    assert result.returncode == 0 and (run / "OK").exists(), result.stdout + result.stderr
+
+
+def test_the_exclusive_checks_can_be_turned_off(workspace):
+    workspace["env"].update(FAKE_PMON_OTHER="777", DTG_EXCLUSIVE_CHECK="0")
+    result, run = measure_cost(workspace)
+    assert result.returncode == 0 and (run / "OK").exists(), result.stdout + result.stderr
+    assert not (run / "exclusive.txt").exists() and not (run / "pmon.txt").exists()
+
+
+def test_the_decision_queue_refuses_a_precision_with_another_process_on_the_gpu(workspace):
+    work, configs = workspace["work"], workspace["configs"]
+    (work / "gguf" / "dm").mkdir()
+    (work / "gguf" / "dm" / "dm-Q8_0.gguf").write_bytes(b"weights")
+    queue = configs / "decision_local.tsv"
+    queue.write_text("dm\t-\t-\tQ8_0\tdm-\n", encoding="utf-8")
+    workspace["env"]["FAKE_PMON_OTHER"] = "777"
+    result = run_script(workspace, SCRIPTS / "run_decision_queue.sh", queue)
+    run = work / "results" / "dm" / "Q8_0"
+    assert "FAILED dm Q8_0: idle: another process used the GPU" in result.stdout and "measured: dm" not in result.stdout
+    assert not (run / "OK").exists() and (run / "FAILED").exists()
+    assert record_counts(run)["cost_decision"] == 3
 
 
 def test_measurement_waits_for_a_quiet_cpu_before_the_idle_window_and_each_timed_phase(workspace):

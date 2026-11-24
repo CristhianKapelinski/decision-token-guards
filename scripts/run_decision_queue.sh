@@ -94,6 +94,7 @@ while read -r name repo revision precisions prefix <&3; do
     stop_gpu_sampler
     mark end
     stop_monitors
+    [ "$started" = 1 ] && { exclusive_check || started=0; }
     if [ "$started" = 1 ]; then
       if [ -d "$RUN_DIR/late" ]; then
         $DTG check "$RUN_DIR/late" "accuracy=$LATE_ITEMS" > /dev/null || echo "LATE-FAILED $name $quant"

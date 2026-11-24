@@ -95,9 +95,12 @@ def _exclusive(args: argparse.Namespace, settings: Settings) -> int:
 
     result = check_exclusive(args.folder, max_load=settings.max_cpu_load)
     (args.folder / REPORT_FILE).write_text(result.summary() + "\n", encoding="utf-8")
-    if not result.ok:
-        write_marker(args.folder, result)
     print(result.summary())
+    if not result.ok:
+        result.lines.append(
+            "the timed records were measured on a busy machine: move this folder aside and measure again"
+        )
+        write_marker(args.folder, result)
     return 0 if result.ok else 1
 
 
