@@ -124,6 +124,7 @@ The check needs `nvidia-smi` and a server on the GPU; otherwise the run says so 
 
 A timing repetition runs the timed phases again, with no accuracy and no full output, under the same protocol: for a guard the four `cost_*` phases and, at Q8_0, the two `throughput_*` phases, for a decision model `cost_decision`.
 `scripts/repeat_timing.sh` writes one into `repetitions/<name>/<precision>/r<NN>/` (for a guard it is `measure_guard.sh` with `DTG_STAGES=cost[,throughput]` and `DTG_RUN_DIR` set to that folder).
+With `DTG_EXPECTED_SHA256` (the digest of the original measurement) it drops the page cache of the GGUF file (`dd iflag=nocache count=0`) and compares the SHA-256 of the file before measuring and again after the phases, writing `sha256.txt` and `sha256_after.txt`; a repetition whose digest differs in either read is refused like the others (`FAILED` with the reason, no `OK`), so the caller measures it again. A page cache damaged by a memory fault would otherwise measure altered weights while the file on the disk stays right. Without the variable the digests are only recorded.
 `scripts/run_timing_repetitions.sh` runs a queue: it rebuilds the weights, ends a model whose SHA-256 differs from the original measurement, repeats each precision `REPS` times alternating the precisions, and measures a refused repetition again in a new folder.
 
 ## Record schema
@@ -228,6 +229,7 @@ All settings are environment variables with the defaults below; none of them is 
 | `DTG_LOADAVG_FILE`, `DTG_LOAD_SAMPLE_SECONDS`, `DTG_MONITOR_TAIL_SECONDS` | `/proc/loadavg`, 5, 2 | file the load is read from, seconds between the samples of `load.txt`, seconds the logs keep running after the last phase |
 | `DTG_RUN_DIR` | `results/<guard>/<precision>` | run folder of `measure_guard.sh` and `measure_guard_native.sh` |
 | `DTG_REPETITION` | 1 | repetition number of `repeat_timing.sh`, the folder `r<NN>` |
+| `DTG_EXPECTED_SHA256` | unset | SHA-256 of the weights of the original measurement; `repeat_timing.sh` refuses a repetition whose file differs before or after the phases (unset: only recorded) |
 | `DTG_REPEAT_ATTEMPTS`, `DTG_REPEAT_RETRY_SECONDS` | 4, 60 | attempts at each repetition of `run_timing_repetitions.sh` and seconds between them |
 | `DTG_SERVER_WAIT_TICKS`, `DTG_SERVER_WAIT_INTERVAL` | 900, 0.5 | health checks before a server is declared failed |
 

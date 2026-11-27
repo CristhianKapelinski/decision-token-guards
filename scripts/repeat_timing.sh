@@ -6,7 +6,7 @@
 # phase, a wait for an idle GPU and a quiet CPU before each timed phase, and the refusal of a run that was not alone on
 # the machine (dtguards exclusive).
 #
-# Usage: DTG_REPETITION=N scripts/repeat_timing.sh KIND NAME QUANT GGUF_FILE
+# Usage: DTG_REPETITION=N [DTG_EXPECTED_SHA256=DIGEST] scripts/repeat_timing.sh KIND NAME QUANT GGUF_FILE
 #
 #   KIND    guard     the phases cost_full_output_c0, cost_full_output_c1, cost_decision_c0 and cost_decision_c1 (the
 #                     two reads, prompt cache off and on) and, when QUANT is Q8_0, throughput_full_output and
@@ -15,10 +15,15 @@
 #           decision  the phase cost_decision of a decision model served by a container, like run_decision_queue.sh
 #
 # Output: DTG_WORK_DIR/repetitions/<name>/<precision>/r<NN>/ with NN the repetition number DTG_REPETITION (default 1,
-# written with two digits): the files of the normal run folder for the phases above, sha256.txt (the digest of the
-# weights) and OK or FAILED. A repetition whose folder has OK is skipped. The records of a refused repetition (FAILED
-# for another process on the machine) stay in the folder, and measuring again in the same folder would be refused
-# again, so run_timing_repetitions.sh moves the folder aside and measures in a new one.
+# written with two digits): the files of the normal run folder for the phases above, sha256.txt and sha256_after.txt
+# (the digest of the weights before measuring and after the phases) and OK or FAILED. A repetition whose folder has OK
+# is skipped. The records of a refused repetition (FAILED for another process on the machine) stay in the folder, and
+# measuring again in the same folder would be refused again, so run_timing_repetitions.sh moves the folder aside and
+# measures in a new one.
+# The weights must be those of the original measurement: with DTG_EXPECTED_SHA256 set to its digest, the page cache of
+# the GGUF file is dropped and its SHA-256 compared before measuring and again after the phases, and a repetition
+# whose digest differs in either read is refused like the others (FAILED with the reason, no OK, MODEL-FAILED), so
+# that the caller measures it again. Without DTG_EXPECTED_SHA256 the digests are only recorded.
 # The settings are those of the normal measurement (see lib/common.sh, measure_guard_common.sh and
 # run_decision_queue.sh); the context of a guard comes from "context" and "throughput_context" of its config.
 set -u
@@ -33,7 +38,43 @@ REPETITION=$(printf '%02d' "${DTG_REPETITION:-1}") || usage
 RUN_DIR=$DTG_WORK_DIR/repetitions/$NAME/$QUANT/r$REPETITION
 if [ -f "$RUN_DIR/OK" ]; then echo "already measured: $NAME $QUANT r$REPETITION"; exit 0; fi
 mkdir -p "$RUN_DIR"
-sha256sum "$GGUF" > "$RUN_DIR/sha256.txt"
+
+# The weights must be those of the original measurement. A fault in a memory module can flip bits in the page cache
+# while the file on the disk is right, so every read of the digest starts by discarding the cache of the file.
+# DTG_EXPECTED_SHA256 is that digest (run_timing_repetitions.sh gives it); without it the digests are only recorded.
+EXPECTED_SHA256=${DTG_EXPECTED_SHA256:-}
+
+# weights_digest FILE_NAME: drop the cache of the weights, write their sha256sum line to FILE_NAME in the run folder
+# and print the digest
+weights_digest() {
+  dd if="$GGUF" iflag=nocache count=0 status=none
+  sha256sum "$GGUF" > "$RUN_DIR/$1"
+  awk 'NR == 1 {print $1}' "$RUN_DIR/$1"
+}
+
+# weights_differ WHEN DIGEST: refuse the repetition like the other refusals, with the reason in FAILED and no OK
+weights_differ() {
+  echo "weights differ from the original measurement ($1): expected $EXPECTED_SHA256, read ${2:-no file}" >> "$RUN_DIR/FAILED"
+  rm -f "$RUN_DIR/OK"
+  echo "SHA256-DIFFERENT $NAME $QUANT: expected $EXPECTED_SHA256, read ${2:-no file} ($1)"
+  echo "MODEL-FAILED $NAME $QUANT"
+}
+
+# check_weights_after: the weights read again once the phases are over, in sha256_after.txt; 1 when they differ
+check_weights_after() {
+  local after
+  after=$(weights_digest sha256_after.txt)
+  if [ -n "$EXPECTED_SHA256" ] && [ "$after" != "$EXPECTED_SHA256" ]; then
+    weights_differ "after the phases" "$after"
+    return 1
+  fi
+}
+
+before=$(weights_digest sha256.txt)
+if [ -n "$EXPECTED_SHA256" ] && [ "$before" != "$EXPECTED_SHA256" ]; then
+  weights_differ "before measuring" "$before"
+  exit 1
+fi
 
 repeat_guard() {
   local config=$DTG_CONFIG_DIR/guards/$NAME.json stages=cost measure
@@ -77,6 +118,9 @@ repeat_decision() {
 
 case $KIND in
   guard) repeat_guard ;;
-  decision) repeat_decision ;;
+  decision) (repeat_decision) ;;
   *) usage ;;
 esac
+status=$?
+check_weights_after || status=1
+exit "$status"

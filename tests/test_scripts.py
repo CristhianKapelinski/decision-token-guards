@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -678,6 +679,30 @@ TIMED_GUARD_PHASES = {
 }
 
 
+WEIGHTS_SHA256 = hashlib.sha256(b"weights").hexdigest()  # what the fake conversion and download write
+
+
+def dd_log(workspace):
+    """Put a dd in front of the real one that logs its arguments; returns the log (how the cache drops are seen)."""
+    log = workspace["tmp"] / "dd.log"
+    make_executable(
+        workspace["tmp"] / "bin" / "dd", f'#!/bin/sh\necho "$@" >> "{log}"\nexec "{shutil.which("dd")}" "$@"\n'
+    )
+    return log
+
+
+def altering_dtguards(workspace, weights, base):
+    """A dtguards that appends a byte to the weights file when the first phase starts and otherwise is ``base``.
+
+    That is a file that changes during the measurement; the repetition notices it only by reading the digest again.
+    """
+    flag = workspace["tmp"] / "weights-altered"
+    return make_executable(
+        workspace["tmp"] / "bin" / "dtguards-altering",
+        f'#!/bin/sh\ncase "$1" in guard|decision)\n  [ -e "{flag}" ] || {{ printf x >> "{weights}"; : > "{flag}"; }} ;;\nesac\nexec {base} "$@"\n',
+    )
+
+
 def repeat(workspace, kind, name, quant, number=1, **env):
     """Run scripts/repeat_timing.sh on a weights file that the fakes accept; returns (result, repetition folder)."""
     work = workspace["work"]
@@ -770,14 +795,65 @@ def test_a_decision_repetition_with_a_high_cpu_load_is_refused(workspace):
     assert "CPU load 5.0 above 4.0" in (run / "FAILED").read_text(encoding="utf-8")
 
 
+REPEATED = [("guard", "g", "Q4_K_M"), ("decision", "dm", "Q8_0")]
+
+
+@pytest.mark.parametrize(("kind", "name", "quant"), REPEATED)
+def test_a_repetition_drops_the_cache_of_the_weights_and_reads_their_digest_before_and_after(
+    workspace, kind, name, quant
+):
+    dd = dd_log(workspace)
+    result, run = repeat(workspace, kind, name, quant, DTG_EXPECTED_SHA256=WEIGHTS_SHA256)
+    assert result.returncode == 0 and f"MODEL-DONE {name} {quant}" in result.stdout, result.stdout + result.stderr
+    assert (run / "OK").exists() and not (run / "FAILED").exists()
+    for record in ("sha256.txt", "sha256_after.txt"):
+        assert (run / record).read_text(encoding="utf-8").split()[0] == WEIGHTS_SHA256
+    gguf = workspace["work"] / "gguf" / name / f"{name}-{quant}.gguf"
+    assert dd.read_text(encoding="utf-8").splitlines() == [f"if={gguf} iflag=nocache count=0 status=none"] * 2
+
+
+@pytest.mark.parametrize(("kind", "name", "quant"), REPEATED)
+def test_a_repetition_with_weights_unlike_the_original_is_refused_before_measuring(workspace, kind, name, quant):
+    expected = "f" * 64
+    result, run = repeat(workspace, kind, name, quant, DTG_EXPECTED_SHA256=expected)
+    assert result.returncode == 1 and f"MODEL-FAILED {name} {quant}" in result.stdout
+    assert not (run / "OK").exists()
+    reason = (run / "FAILED").read_text(encoding="utf-8")
+    assert "before measuring" in reason and f"expected {expected}, read {WEIGHTS_SHA256}" in reason
+    assert (run / "sha256.txt").read_text(encoding="utf-8").split()[0] == WEIGHTS_SHA256
+    assert not list(run.glob("*.jsonl")) and not (run / "phases.csv").exists()
+    assert docker_calls(workspace) == "" and idle_probes(workspace) == 0
+
+
+@pytest.mark.parametrize(("kind", "name", "quant"), REPEATED)
+def test_a_repetition_whose_weights_change_during_the_phases_is_refused_without_an_ok(workspace, kind, name, quant):
+    weights = workspace["work"] / "gguf" / name / f"{name}-{quant}.gguf"
+    workspace["env"]["DTG"] = str(altering_dtguards(workspace, weights, workspace["env"]["DTG"]))
+    result, run = repeat(workspace, kind, name, quant, DTG_EXPECTED_SHA256=WEIGHTS_SHA256)
+    assert result.returncode == 1 and f"MODEL-FAILED {name} {quant}" in result.stdout
+    assert not (run / "OK").exists()
+    changed = hashlib.sha256(b"weightsx").hexdigest()
+    reason = (run / "FAILED").read_text(encoding="utf-8")
+    assert "after the phases" in reason and f"expected {WEIGHTS_SHA256}, read {changed}" in reason
+    assert (run / "sha256.txt").read_text(encoding="utf-8").split()[0] == WEIGHTS_SHA256
+    assert (run / "sha256_after.txt").read_text(encoding="utf-8").split()[0] == changed
+    assert record_counts(run)  # the phases ran, so the records stay with the refusal
+
+
+def test_a_repetition_without_an_expected_digest_only_records_them(workspace):
+    weights = workspace["work"] / "gguf" / "g" / "g-Q4_K_M.gguf"
+    workspace["env"]["DTG"] = str(altering_dtguards(workspace, weights, workspace["env"]["DTG"]))
+    result, run = repeat(workspace, "guard", "g", "Q4_K_M")
+    assert result.returncode == 0 and (run / "OK").exists() and not (run / "FAILED").exists()
+    assert (run / "sha256.txt").read_text(encoding="utf-8").split()[0] == WEIGHTS_SHA256
+    assert (run / "sha256_after.txt").read_text(encoding="utf-8").split()[0] != WEIGHTS_SHA256
+
+
 def test_a_repetition_needs_a_kind_and_a_number(workspace):
     result, _ = repeat(workspace, "model", "g", "Q8_0")
     assert result.returncode == 2 and "usage:" in result.stderr
     result, _ = repeat(workspace, "guard", "g", "Q8_0", DTG_REPETITION="x")
     assert result.returncode == 2 and "usage:" in result.stderr
-
-
-WEIGHTS_SHA256 = hashlib.sha256(b"weights").hexdigest()  # what the fake conversion and download write
 
 
 def write_original_record(work, name, quants, sha256=WEIGHTS_SHA256):
