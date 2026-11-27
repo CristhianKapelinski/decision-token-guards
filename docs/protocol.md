@@ -173,7 +173,7 @@ With `DTG_CONVERT_PYTHON` set, the guard queue converts on the machine instead o
 
 ## Pinning and reproducibility
 
-* Weights and datasets are fetched at commit hashes, and every large file is verified against the SHA-256 published by the Hub.
+* Weights and datasets are fetched at commit hashes, and every large file is verified against the SHA-256 published by the Hub. A file whose digest is wrong is not condemned at once: a fault in a memory module can damage only the copy in the page cache, so the cache of the file is dropped (`fsync` and `posix_fadvise` with `DONTNEED`) and the file is read again from the disk, at most twice; only a file that is wrong on both reads is downloaded again, up to five downloads, and then `dtguards download` stops with an error. The same holds for a file that already exists before the download.
 * The SHA-256 and size of every GGUF produced by `dtguards convert` are written to `<name>.json`.
 * The measurements used llama.cpp at commit `d3c3e242c`; set `DTG_SERVER_IMAGE` and `DTG_CONVERT_IMAGE` to images built from that commit, pinned by digest, and keep the `image.txt` of each run.
 * `openjev-flash-9b` has no official GGUF with the decision type: it is converted from the checkpoint at revision `b77b0fff67c77a76c16d4da50a66d2fdbc124fae` of its repository with `dtguards convert`, and its queue line has a repository of `-`.

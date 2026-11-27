@@ -3,6 +3,9 @@
 Each large file is fetched as HTTP byte ranges by a thread pool and verified against the SHA-256 the Hub
 publishes for it (``lfs.oid``); a file that is already complete and matches is skipped, so an interrupted
 download resumes. The revision is always a commit hash, never a branch, so the bytes are reproducible.
+A wrong digest does not condemn a file at once: a fault in a memory module can damage only the copy of the file in the
+page cache, so the cache is dropped and the file is read again from the disk (twice at most), and only a file that is
+wrong on both reads is downloaded again, up to five downloads, before the error.
 Standard library only, so it also runs inside the llama.cpp conversion image.
 """
 
@@ -29,6 +32,8 @@ DEFAULT_PATTERNS = ("*.json", "*.safetensors", "*.model", "*.jinja", "tokenizer*
 READ_BLOCK = 1 << 20
 HASH_BLOCK = 1 << 24
 RETRY_WAIT = 2.0
+VERIFY_READS = 2  # reads of a file from the disk before its digest is called wrong
+DOWNLOAD_ATTEMPTS = 5  # downloads of a file whose digest stays wrong, before the error
 MODELS = "models"
 DATASETS = "datasets"
 
@@ -48,6 +53,35 @@ def sha256_file(path: str | Path) -> str:
         for block in iter(lambda: handle.read(HASH_BLOCK), b""):
             digest.update(block)
     return digest.hexdigest()
+
+
+def drop_page_cache(path: str | Path) -> None:
+    """Flush a file to the disk and ask the kernel to forget its cached pages, so the next read comes from the disk.
+
+    A fault in a memory module can flip bits of the cached copy of a file whose bytes on the disk are right.
+    """
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+        if hasattr(os, "posix_fadvise"):
+            os.posix_fadvise(descriptor, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(descriptor)
+
+
+def digest_matches(path: str | Path, expected: str) -> bool:
+    """Whether the SHA-256 of the file is ``expected``, reading it from the disk at most ``VERIFY_READS`` times.
+
+    The page cache is dropped before every read. A digest that is wrong once and right on the next read means that
+    the copy in the cache was damaged, not the file, so the file is kept.
+    """
+    for read in range(1, VERIFY_READS + 1):
+        drop_page_cache(path)
+        actual = sha256_file(path)
+        if actual == expected:
+            return True
+        logger.warning("sha256 of %s is %s, expected %s (read %d of %d)", path, actual, expected, read, VERIFY_READS)
+    return False
 
 
 def list_files(repo: str, revision: str, repo_type: str, settings: Settings) -> list[dict[str, Any]]:
@@ -81,10 +115,14 @@ def _fetch_range(
     raise RuntimeError(f"range {start}-{end} of {url} failed")
 
 
+class DigestMismatch(RuntimeError):
+    """A downloaded file does not hash to the digest the Hub publishes for it."""
+
+
 def _is_complete(dest: Path, entry: dict[str, Any]) -> bool:
     lfs = entry.get("lfs") or {}
     return (
-        dest.exists() and dest.stat().st_size == entry.get("size", 0) and (not lfs or sha256_file(dest) == lfs["oid"])
+        dest.exists() and dest.stat().st_size == entry.get("size", 0) and (not lfs or digest_matches(dest, lfs["oid"]))
     )
 
 
@@ -109,8 +147,24 @@ def _download_file(
                 pool.shutdown(wait=False, cancel_futures=True)
                 raise
     lfs = entry.get("lfs")
-    if lfs and sha256_file(dest) != lfs["oid"]:
-        raise RuntimeError(f"sha256 differs from the published digest: {entry['path']}")
+    if lfs and not digest_matches(dest, lfs["oid"]):
+        raise DigestMismatch(f"sha256 differs from the published digest: {entry['path']}")
+
+
+def _download_verified(
+    url: str, dest: Path, entry: dict[str, Any], counter: list[int], total: int, settings: Settings, chunk: int
+) -> None:
+    """Download a file, and again when its digest is wrong, up to ``DOWNLOAD_ATTEMPTS`` downloads in all."""
+    start = counter[0]
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        try:
+            _download_file(url, dest, entry, counter, total, settings, chunk)
+            return
+        except DigestMismatch as error:
+            counter[0] = start
+            logger.warning("%s (download %d of %d)", error, attempt, DOWNLOAD_ATTEMPTS)
+            if attempt == DOWNLOAD_ATTEMPTS:
+                raise DigestMismatch(f"{error} after {DOWNLOAD_ATTEMPTS} downloads") from error
 
 
 def download(
@@ -145,7 +199,7 @@ def download(
             counter[0] += entry.get("size", 0)
             continue
         url = f"{settings.hf_endpoint}/{prefix}{repo}/resolve/{revision}/{urllib.parse.quote(entry['path'])}"
-        _download_file(url, target, entry, counter, total, settings, chunk)
+        _download_verified(url, target, entry, counter, total, settings, chunk)
     logger.info("%d/%d MB", total >> 20, total >> 20)
     return entries
 
