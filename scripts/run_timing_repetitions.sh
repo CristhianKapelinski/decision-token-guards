@@ -18,9 +18,11 @@
 #      a guard or results/<name>/<precision>/sha256.txt of a decision model. A different digest, or no original to
 #      compare with, ends the model without measuring: the repetitions would not be of the weights that were measured.
 #   3. The repetitions run alternating the precisions (Q8_0 r1, Q4_K_M r1, Q8_0 r2, ...), each by repeat_timing.sh in
-#      repetitions/<name>/<precision>/r<NN>/ with a new server. A repetition without OK (refused because another
-#      process used the machine, a server that did not come up) is moved to repetitions-refused/ and measured again in
-#      a new folder, up to DTG_REPEAT_ATTEMPTS times (default 4) with DTG_REPEAT_RETRY_SECONDS between them (default 60).
+#      repetitions/<name>/<precision>/r<NN>/ with a new server. Each repetition gets the SHA-256 of the original
+#      measurement (DTG_EXPECTED_SHA256) and checks the weights again, with the page cache dropped, before measuring
+#      and after the phases. A repetition without OK (refused because another process used the machine, a server that
+#      did not come up, weights that read differently) is moved to repetitions-refused/ and measured again in a new
+#      folder, up to DTG_REPEAT_ATTEMPTS times (default 4) with DTG_REPEAT_RETRY_SECONDS between them (default 60).
 #   4. The files fetched are deleted, unless DTG_KEEP_GGUF=1.
 # A model is done when every repetition has OK, so the queue can be started again after an interruption. Each model
 # ends with a line: REPETITIONS-DONE <name> <precision>=<done>/<REPS> ..., REPETITIONS-INCOMPLETE <name> ... when a
@@ -128,7 +130,8 @@ repeat_all() {
         [ -f "$folder/OK" ] && break
         [ -d "$folder" ] && mv "$folder" "$REFUSED_DIR/$1-$quant-r$r-$(date +%s%N)"
         echo "repetition $r of $REPS: $1 $quant, attempt $attempt"
-        DTG_REPETITION=$r bash "$REPEAT" "$KIND" "$1" "$quant" "$(weights_file "$1" "$quant" "$3" "$4")" \
+        DTG_REPETITION=$r DTG_EXPECTED_SHA256=$(original_sha256 "$1" "$quant") \
+          bash "$REPEAT" "$KIND" "$1" "$quant" "$(weights_file "$1" "$quant" "$3" "$4")" \
           > "$REPEAT_DIR/log-$1-$quant-r$r.log" 2>&1 < /dev/null
         [ -f "$folder/OK" ] && break
         echo "  refused: $(head -c 300 "$folder/FAILED" 2>/dev/null)"

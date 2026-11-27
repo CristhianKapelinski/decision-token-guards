@@ -972,6 +972,32 @@ def test_a_repetition_that_stays_refused_is_reported_as_incomplete(workspace):
     assert (work / "repetitions" / "g" / "Q4_K_M" / "r01" / "FAILED").exists()
 
 
+def test_the_queue_gives_every_repetition_the_original_digest_and_measures_a_refused_one_again(workspace):
+    work = workspace["work"]
+    write_original_record(work, "g", ("Q4_K_M",))
+    weights = work / "gguf-repeat" / "g" / "g-Q4_K_M.gguf"
+    altering = altering_dtguards(workspace, weights, f"{sys.executable} {TESTS / 'fake_dtguards.py'}")
+    result = run_repetitions(
+        workspace,
+        "guard",
+        1,
+        "g\torg/g\t" + "0" * 40 + "\tQ4_K_M\n",
+        DTG=str(altering),
+        DTG_REPEAT_ATTEMPTS="2",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "attempt 1" in result.stdout and "attempt 2" in result.stdout
+    assert "REPETITIONS-INCOMPLETE g Q4_K_M=0/1" in result.stdout
+    # the file changed while the first attempt measured and stays changed, so the second is refused before measuring
+    (first,) = (work / "repetitions-refused").iterdir()
+    assert (
+        "after the phases" in (first / "FAILED").read_text(encoding="utf-8") and (first / "sha256_after.txt").exists()
+    )
+    final = work / "repetitions" / "g" / "Q4_K_M" / "r01"
+    assert "before measuring" in (final / "FAILED").read_text(encoding="utf-8")
+    assert not (final / "OK").exists() and not list(final.glob("*.jsonl"))
+
+
 def test_the_repetition_queue_measures_decision_models_on_the_weights_of_the_queue_folder(workspace):
     work = workspace["work"]
     (work / "gguf" / "dm").mkdir()
