@@ -924,6 +924,16 @@ def test_weights_that_differ_from_the_original_or_have_none_to_compare_with_are_
     assert not (work / "repetitions" / "g").exists() and not list((work / "gguf-repeat").rglob("*.gguf"))
 
 
+def test_the_queue_drops_the_cache_of_the_weights_before_comparing_them_with_the_original(workspace):
+    work = workspace["work"]
+    write_original_record(work, "g", ("Q8_0",), sha256="f" * 64)
+    dd = dd_log(workspace)
+    result = run_repetitions(workspace, "guard", 1, "g\torg/g\t" + "0" * 40 + "\tQ8_0\n")
+    assert result.returncode == 0 and "SHA256-DIFFERENT g Q8_0" in result.stdout, result.stdout + result.stderr
+    weights = work / "gguf-repeat" / "g" / "g-Q8_0.gguf"
+    assert dd.read_text(encoding="utf-8").splitlines() == [f"if={weights} iflag=nocache count=0 status=none"]
+
+
 def test_a_refused_repetition_is_moved_aside_and_measured_again_in_a_new_folder(workspace):
     work = workspace["work"]
     write_original_record(work, "g", ("Q4_K_M",))

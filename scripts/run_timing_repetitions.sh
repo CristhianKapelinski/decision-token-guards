@@ -106,12 +106,16 @@ original_sha256() {
   fi
 }
 
-# check_weights NAME PRECISIONS PREFIX FOLDER: 1 at the first file whose SHA-256 is not that of the original measurement
+# check_weights NAME PRECISIONS PREFIX FOLDER: 1 at the first file whose SHA-256 is not that of the original measurement.
+# The page cache of each file is dropped before it is read: a fault in a memory module can flip bits of the cached copy
+# of a file that is right on the disk, and that would end the model on a digest that is not the file's.
 check_weights() {
-  local quant original now
+  local quant original now file
   for quant in ${2//,/ }; do
     original=$(original_sha256 "$1" "$quant")
-    now=$(sha256sum "$(weights_file "$1" "$quant" "$3" "$4")" 2>/dev/null | cut -d' ' -f1)
+    file=$(weights_file "$1" "$quant" "$3" "$4")
+    dd if="$file" iflag=nocache count=0 status=none 2> /dev/null
+    now=$(sha256sum "$file" 2>/dev/null | cut -d' ' -f1)
     if [ -z "$original" ] || [ "$original" != "$now" ]; then
       echo "SHA256-DIFFERENT $1 $quant: original ${original:-unknown}, now ${now:-no file}"
       return 1
