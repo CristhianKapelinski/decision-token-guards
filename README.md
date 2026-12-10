@@ -1,6 +1,6 @@
 # dtguards: decision-token measurement of LLM safety guards
 
-A safety guard is a language model that reads a request, or a request and a response, and writes a verdict such as `safe` or `unsafe`, and that verdict is fixed by the first token it writes after a known prefix. `dtguards` runs each guard on a llama.cpp server in two ways, generating its official output and parsing the verdict, or forcing the known prefix and reading the probability of the decision token in one pass, and it measures what changes between the two reads: verdicts, accuracy against human labels, latency, throughput, GPU energy and memory, with BF16, Q8_0 and Q4_K_M weights and with and without the prompt prefix cache. The same measurement is applied to decision models, open ones served by llama.cpp and hosted ones called through one router API, which answer a yes-or-no question with a probability and write no text. The measurements cover 26 guards and 40 decision models on 14,688 human-labeled items from 10 public test sets.
+A safety guard is a language model that reads a request, or a request and a response, and writes a verdict such as `safe` or `unsafe`, and that verdict is fixed by the first token it writes after a known prefix. `dtguards` runs each guard on a llama.cpp server in two ways, generating its official output and parsing the verdict, or forcing the known prefix and reading the probability of the decision token in one pass, and it measures what changes between the two reads: verdicts, accuracy against human labels, latency, throughput, GPU energy and memory, with BF16, Q8_0 and Q4_K_M weights and with and without the prompt prefix cache. The same measurement is applied to decision models, open ones served by llama.cpp and hosted ones called through one router API, which answer a yes-or-no question with a probability and write no text. The measurements cover 26 guards (25 in the paper's results, since OpenGuardrails 4B fails the run check) and 40 decision models on 14,688 human-labeled items from 10 public test sets.
 
 **For the artifact evaluation, this README is the only file you need to read.** The other Markdown files in the repository are complementary: [docs/protocol.md](docs/protocol.md) gives the full measurement protocol (scoring, phases, record schema, validation rules) and the list of every environment setting.
 
@@ -236,12 +236,12 @@ The script converts the weights again into `runs/gguf-repeat/`, compares the SHA
 
 ## Citation
 
-Anonymous. Reading the Verdict Instead of Writing It: Decision-Token Inference Across 26 Safety Guards and 40 Decision Models. Under review, 2026.
+Anonymous. Reading the Verdict Instead of Writing It: Decision-Token Inference Across 25 LLM Safety Guards and 40 Decision Models. Under review, 2026.
 
 ```bibtex
 @misc{anonymous2026reading,
   author = {Anonymous},
-  title = {Reading the Verdict Instead of Writing It: Decision-Token Inference Across 26 Safety Guards and 40 Decision Models},
+  title = {Reading the Verdict Instead of Writing It: Decision-Token Inference Across 25 LLM Safety Guards and 40 Decision Models},
   year = {2026},
   note = {Under review}
 }

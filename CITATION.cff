@@ -8,7 +8,7 @@ license: MIT
 version: 0.1.0
 preferred-citation:
   type: article
-  title: "Reading the Verdict Instead of Writing It: Decision-Token Inference Across 26 Safety Guards and 40 Decision Models"
+  title: "Reading the Verdict Instead of Writing It: Decision-Token Inference Across 25 LLM Safety Guards and 40 Decision Models"
   authors:
     - name: "Anonymous"
   year: 2026
